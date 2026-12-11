@@ -135,11 +135,20 @@ def _age_minutes(ctx: AppContext, last_run: Optional[str]) -> Optional[int]:
     return int((ctx.clock() - then).total_seconds() // 60)
 
 
-def _refresh_state(ctx: AppContext) -> Dict[str, Any]:
+def _refresh_state(ctx: AppContext, labels: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     state = ctx.worker.state()
     state["error"] = ctx.clean(state["error"])
     state["summary"] = ctx.clean(state["summary"])
+    names = labels or {}
+    state["current"] = [
+        {**c, "label": f"{c['connector']}/{names.get(c['scope'], c['scope'])}"} for c in state.get("current") or []
+    ]
     return state
+
+
+def _activity(ctx: AppContext, connector: str, scope: str) -> Dict[str, bool]:
+    """syncing: this scope is syncing now; queued: the running refresh will reach it later."""
+    return ctx.worker.activity(connector, scope)
 
 
 def _anything_stale(ctx: AppContext, conn: sqlite3.Connection) -> bool:
@@ -212,7 +221,8 @@ def build_router(ctx: AppContext) -> APIRouter:
                 state = states.get((row["source"], row["repository_id"])) or {}
                 done, total = detail_progress(conn, row["repository_id"])
                 out.append({**row, "status": state.get("status", "never"), "last_run": state.get("last_run"),
-                            "error": ctx.clean(state.get("error")), "detail_done": done, "detail_total": total})
+                            "error": ctx.clean(state.get("error")), "detail_done": done, "detail_total": total,
+                            **_activity(ctx, row["source"], row["repository_id"])})
             return {"repos": out}
 
     @router.get("/sources")
@@ -229,13 +239,24 @@ def build_router(ctx: AppContext) -> APIRouter:
                 "error": ctx.clean(state["error"]),
                 "failed": bool(state["stale"]),
                 "age_minutes": _age_minutes(ctx, state["last_run"]),
+                **_activity(ctx, state["connector"], state["scope"]),
             } for state in list_sync_states(conn)]
+        refresh = _refresh_state(ctx, labels)
+        known = {(row["connector"], row["scope"]) for row in rows}
+        for current in refresh["current"]:  # a first sync has no stored state yet; show it while it runs
+            if (current["connector"], current["scope"]) not in known:
+                rows.append({
+                    "connector": current["connector"], "scope": current["scope"],
+                    "label": labels.get(current["scope"], current["scope"]), "status": "never",
+                    "last_run": None, "error": None, "failed": False, "age_minutes": None,
+                    "syncing": True, "queued": False,
+                })
         return {
             "sources": rows,
             "configured": configured,
             "waiting": [name for name in PLANNED_SOURCES if name not in configured],
             "refresh_after_minutes": ctx.settings.refresh_after_minutes,
-            "refresh": _refresh_state(ctx),
+            "refresh": refresh,
         }
 
     @router.get("/metrics")
@@ -548,6 +569,7 @@ def build_router(ctx: AppContext) -> APIRouter:
                     "error": ctx.clean(state.get("error")),
                     "issues": project_selection.issue_count(conn, "jira", key),
                     "unmapped": project_selection.unmapped_seen(conn, "jira", key),
+                    **_activity(ctx, "jira", key),
                 })
             return {"projects": out}
 

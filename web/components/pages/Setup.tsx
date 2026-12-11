@@ -5,30 +5,29 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useApi, useWrite, recheckVersion } from "@/lib/query";
 import { ago } from "@/lib/format";
+import { currentText, useSyncWatch, type Activity, type RefreshState } from "@/lib/sync";
 
-type Repo = {
+type Repo = Activity & {
   repository_id: string; workspace: string; slug: string; status: string;
   error?: string | null; last_run: string | null; detail_done: number; detail_total: number;
 };
-type Project = {
+type Project = Activity & {
   project_key: string; name: string | null; project_id: string; story_points_field: string | null;
   status: string; error?: string | null; last_run: string | null; issues: number; unmapped: string[];
 };
 type StatusRow = { name: string; category: string | null };
-type Source = {
+type Source = Activity & {
   connector: string; label: string; scope: string; status: string; error?: string | null;
   failed?: boolean; last_run: string | null;
 };
-type Refresh = {
-  running?: boolean; source?: string; full?: boolean; started_at?: string | null;
-  error?: string | null; finished_at?: string | null; summary?: string | null;
-};
+type Refresh = RefreshState;
 type Settings = {
   report_tz: string; window_days: number; overlap_hours: number; refresh_after_minutes: number;
   database: string; credentials: Record<string, boolean>;
@@ -42,8 +41,34 @@ function Failure({ error }: { error: unknown }) {
   return <Banner status="error" title={(error as Error).message} />;
 }
 
+/** A row's sync status: a spinner while it syncs, "Queued" while the running refresh has yet to reach it. */
+function SyncStatus({ row, failed }: { row: Activity & { status: string; error?: string | null }; failed: boolean }) {
+  if (row.syncing) {
+    return (
+      <HStack gap={1} align="center">
+        <Spinner size="sm" aria-label="Syncing" />
+        <Text>Syncing…</Text>
+      </HStack>
+    );
+  }
+  if (row.queued) return <Text type="supporting">Queued</Text>;
+  return <Text color={failed ? "accent" : "primary"}>{row.status + (row.error ? ": " + row.error : "")}</Text>;
+}
+
+/** The add box's note: a spinner beside "Checking…" while the server checks access. */
+function AddNote({ message, busy }: { message: string; busy: boolean }) {
+  if (!message) return null;
+  return (
+    <HStack gap={1} align="center">
+      {busy ? <Spinner size="sm" shade="subtle" aria-label="Checking" /> : null}
+      <Text type="supporting">{message}</Text>
+    </HStack>
+  );
+}
+
 export function SelectionView() {
   const repos = useApi("/api/repos");
+  useSyncWatch("/api/repos");
   const write = useWrite();
   const [text, setText] = useState("");
   const [message, setMessage] = useState("");
@@ -90,9 +115,7 @@ export function SelectionView() {
     {
       key: "status",
       header: "Status",
-      renderCell: (r: Repo) => (
-        <Text color={r.status === "failed" ? "accent" : "primary"}>{r.status + (r.error ? ": " + r.error : "")}</Text>
-      ),
+      renderCell: (r: Repo) => <SyncStatus row={r} failed={r.status === "failed"} />,
     },
     { key: "last_run", header: "Last sync", renderCell: (r: Repo) => ago(r.last_run) },
     { key: "detail", header: "Review detail", renderCell: (r: Repo) => `${r.detail_done} of ${r.detail_total}` },
@@ -120,7 +143,7 @@ export function SelectionView() {
           status={failed ? { type: "error", message } : undefined}
         />
         <Button label="Add repository" variant="primary" onClick={add} />
-        {!failed && message ? <Text type="supporting">{message}</Text> : null}
+        {!failed ? <AddNote message={message} busy={message === "Checking…"} /> : null}
       </HStack>
       {repos.error ? (
         <Failure error={repos.error} />
@@ -153,7 +176,7 @@ function StatusPanel({ projectKey }: { projectKey: string }) {
   }
 
   if (q.error) return <Failure error={q.error} />;
-  if (!data) return <Note>Reading statuses from Jira…</Note>;
+  if (!data) return <Spinner size="sm" label="Reading statuses from Jira…" />;
   const options = data.categories.map((c) => ({ value: c, label: c }));
   return (
     <VStack gap={2}>
@@ -208,6 +231,7 @@ function AvailableProjects({ onPick }: { onPick: (key: string) => void }) {
 
 export function JiraProjects() {
   const projects = useApi("/api/projects");
+  useSyncWatch("/api/projects");
   const write = useWrite();
   const [text, setText] = useState("");
   const [points, setPoints] = useState("");
@@ -266,9 +290,7 @@ export function JiraProjects() {
     {
       key: "status",
       header: "Status",
-      renderCell: (p: Project) => (
-        <Text color={p.status === "failed" ? "accent" : "primary"}>{p.status + (p.error ? ": " + p.error : "")}</Text>
-      ),
+      renderCell: (p: Project) => <SyncStatus row={p} failed={p.status === "failed"} />,
     },
     { key: "last_run", header: "Last sync", renderCell: (p: Project) => ago(p.last_run) },
     { key: "issues", header: "Issues", renderCell: (p: Project) => String(p.issues) },
@@ -320,7 +342,7 @@ export function JiraProjects() {
           onEnter={add}
         />
         <Button label="Add project" variant="primary" onClick={add} />
-        {!failed && message ? <Text type="supporting">{message}</Text> : null}
+        {!failed ? <AddNote message={message} busy={message === "Checking…"} /> : null}
       </HStack>
       <HStack gap={2} align="end">
         {browsing ? (
@@ -346,7 +368,9 @@ export function JiraProjects() {
 
 function stateText(refresh: Refresh): string {
   if (refresh.running) {
-    return `Refreshing${refresh.source ? " " + refresh.source : ""}${refresh.full ? " (full)" : ""} since ${ago(refresh.started_at ?? null)}…`;
+    const now = currentText(refresh.current ?? []);
+    return `Refreshing${refresh.source ? " " + refresh.source : ""}${refresh.full ? " (full)" : ""} since ${ago(refresh.started_at ?? null)}…` +
+      (now ? ` now: ${now}` : "");
   }
   if (refresh.error) return "Last refresh failed: " + refresh.error;
   if (refresh.finished_at) return `Last refresh ${ago(refresh.finished_at)}: ${refresh.summary || "done"}`;
@@ -356,6 +380,7 @@ function stateText(refresh: Refresh): string {
 export function SourcesView() {
   const sources = useApi("/api/sources");
   const repos = useApi("/api/repos");
+  const { running } = useSyncWatch("/api/repos");
   const write = useWrite();
   const data = sources.data as
     | { sources: Source[]; configured: string[]; waiting: string[]; refresh: Refresh }
@@ -380,9 +405,7 @@ export function SourcesView() {
     {
       key: "status",
       header: "Status",
-      renderCell: (s: Source) => (
-        <Text color={s.failed ? "accent" : "primary"}>{s.status + (s.error ? ": " + s.error : "")}</Text>
-      ),
+      renderCell: (s: Source) => <SyncStatus row={s} failed={Boolean(s.failed)} />,
     },
     { key: "last_run", header: "Last sync", renderCell: (s: Source) => ago(s.last_run) },
     { key: "detail", header: "Review detail", renderCell: (s: Source) => detail[s.scope] || "–" },
@@ -392,6 +415,7 @@ export function SourcesView() {
       renderCell: (s: Source) => (
         <Button
           label="Full resync"
+          isDisabled={running}
           onClick={() => {
             if (window.confirm(`Clear the ${s.connector} cursor and sync its whole window again?`)) {
               refresh({ source: s.connector, full: true });
@@ -406,7 +430,13 @@ export function SourcesView() {
     <VStack gap={3}>
       <Heading level={2}>Sources</Heading>
       <HStack gap={2} align="center">
-        <Button label="Refresh now" variant="primary" onClick={() => refresh({})} />
+        <Button
+          label={running ? "Refreshing…" : "Refresh now"}
+          variant="primary"
+          isLoading={running}
+          isDisabled={running}
+          onClick={() => refresh({})}
+        />
         {data ? <Text type="supporting">{stateText(data.refresh)}</Text> : null}
       </HStack>
       {sources.error ? (

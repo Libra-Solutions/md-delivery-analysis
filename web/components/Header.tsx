@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { recheckVersion, useApi, useWrite } from "@/lib/query";
+import { currentText, useSyncWatch, type RefreshState } from "@/lib/sync";
 import { useFilters, useSetParam, windowOptions } from "@/lib/filters";
 import { ago } from "@/lib/format";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -10,6 +11,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { DateInput } from "@astryxdesign/core/DateInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 
@@ -19,7 +21,7 @@ type SourcesData = {
   configured: string[];
   waiting: string[];
   refresh_after_minutes: number;
-  refresh: { running: boolean };
+  refresh: RefreshState;
 };
 type Team = { team_id: string; name: string };
 
@@ -32,13 +34,13 @@ export function Header() {
   const write = useWrite();
   const teams = useApi("/api/teams");
   const sources = useApi("/api/sources");
+  const { running, current } = useSyncWatch("/api/sources");
   const [toast, setToast] = useState<string | null>(null);
   const posted = useRef(false);
   const wasRunning = useRef(false);
 
   const teamList = ((teams.data as { teams?: Team[] } | undefined)?.teams) ?? [];
   const data = sources.data as SourcesData | undefined;
-  const running = Boolean(data?.refresh?.running);
   const refetch = sources.refetch;
 
   const refresh = async (body: unknown) => {
@@ -56,12 +58,6 @@ export function Header() {
     void refresh({ only_stale: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => void refetch?.(), 3000);
-    return () => clearInterval(timer);
-  }, [running, refetch]);
 
   useEffect(() => {
     if (wasRunning.current && !running) void recheckVersion();
@@ -103,7 +99,12 @@ export function Header() {
         {(data?.waiting ?? []).map((name) => (
           <Badge key={name} variant="neutral" label={name.replace("_", " ") + " not connected"} data-kind="waiting" />
         ))}
-        {running && <Badge variant="info" label="refreshing" data-kind="refreshing" />}
+        {running && (
+          <HStack gap={1} align="center" data-kind="refreshing">
+            <Spinner size="sm" aria-label="Sync running" />
+            <Badge variant="info" label={current.length ? "refreshing " + currentText(current) : "refreshing"} />
+          </HStack>
+        )}
       </HStack>
       {toast && <Banner status="error" title={toast} isDismissable onDismiss={() => setToast(null)} />}
     </VStack>
