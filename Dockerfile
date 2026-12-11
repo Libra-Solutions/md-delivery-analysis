@@ -17,7 +17,10 @@ FROM python:3.13-slim
 # git: the "code" command clones Bitbucket repositories.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
+# safe.directory: clones live on the /home mount, whose files App Service owns as another user, so git would
+# otherwise refuse them with "detected dubious ownership". The container is single-purpose, so trust every path.
 
 COPY --from=ghcr.io/astral-sh/uv:0.5 /uv /usr/local/bin/uv
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
