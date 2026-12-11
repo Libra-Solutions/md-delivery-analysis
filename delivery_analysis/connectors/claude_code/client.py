@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import random
 import time
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Set
 import httpx
 
 from delivery_analysis import __version__
+
+log = logging.getLogger(__name__)
 
 API_BASE = "https://api.anthropic.com"
 REPORT_PATH = "/v1/organizations/usage_report/claude_code"
@@ -127,6 +130,8 @@ class ClaudeCodeClient:
                 delay = -1.0
         if delay < 0:
             delay = min(60.0, 2.0 ** (attempt + 1)) * (0.7 + 0.6 * self._jitter())
+        log.info("anthropic: request failed or rate limited, retry %d in %.0fs (Retry-After %s)", attempt, delay,
+                 retry_after if retry_after is not None else "none")
         self._sleep(delay)
 
     def _get(self, params: Dict[str, Any], report: _Report = USAGE_REPORT) -> Dict[str, Any]:

@@ -200,6 +200,9 @@ The app has no login of its own. Put it behind your identity provider (for examp
 | `WEBSITES_PORT` | `8000` |
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true`, so the database survives restarts |
 | `ATLASSIAN`, `ATLASSIAN_EMAIL`, `JIRA_BASE_URL`, `BITBUCKET`, `BITBUCKET_WORKSPACE`, `ANTHROPIC`, `ANTHROPIC_ADMIN` | As in `.env.example`, ideally Key Vault references |
+| `LOG_LEVEL` | Optional. `INFO` (default) logs each refresh, each repository or project synced with its counts, Bitbucket budget use and rate-limit waits; `DEBUG` adds per-batch detail. Credential values are replaced with `***` |
+
+`delivery-analysis serve` writes sync progress to stdout, so it appears in the container console log (in Azure, `AppServiceConsoleLogs` in Log Analytics). A quiet stretch during a sync is explained by a `still syncing` line every minute, a `rate limited ... waiting` line, or a `stopped early` reason on the repository's summary line.
 
 Run one instance only, because SQLite cannot be shared between instances. The image sets `SQLITE_JOURNAL_MODE=DELETE`, because WAL mode is unsafe on the network storage behind `/home`. `BIND_HOST` (default `127.0.0.1`, `0.0.0.0` in the image) sets the listen address.
 
