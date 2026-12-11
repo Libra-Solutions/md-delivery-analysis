@@ -53,3 +53,23 @@ class _Recorder:
                         return "ok"
                 return Done()
         return Pool()
+
+
+def test_isolated_runner_with_a_progress_listener_still_returns_the_summary(tmp_path):
+    db = tmp_path / "d.sqlite"
+    events = []
+    run = refresh.isolated_sync_runner(db, Settings(db_path=db), {})
+    assert run(None, False, progress=lambda *event: events.append(event)) == "No connectors are configured."
+    assert events == []
+
+
+def test_the_pump_hands_child_events_to_the_listener_until_the_sentinel():
+    import queue
+    import threading
+
+    events = queue.Queue()
+    for item in [("jira", "MD", "start"), ("jira", "MD", "finish"), None]:
+        events.put(item)
+    seen = []
+    refresh._pump(events, lambda *event: seen.append(event), threading.Event())
+    assert seen == [("jira", "MD", "start"), ("jira", "MD", "finish")]

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any, Dict, Iterator, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -13,6 +15,10 @@ from delivery_analysis.app.context import AppContext
 from delivery_analysis.cli.teams import parse_repo
 from delivery_analysis.connectors.bitbucket.client import BitbucketClient, BitbucketError
 from delivery_analysis.connectors.bitbucket.resolve import resolve_repository
+from delivery_analysis.connectors.jira.client import JiraError
+from delivery_analysis.connectors.jira.selection import (
+    make_client as jira_client, parse_project, select_project, status_names, visible_projects,
+)
 from delivery_analysis.connectors.registry import build_connectors
 from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
@@ -28,7 +34,7 @@ from delivery_analysis.metrics.weekly_points import weekly_points
 from delivery_analysis.metrics.tickets import ticket_costs
 from delivery_analysis.metrics.window import ISO_Z, Window, make_window
 from delivery_analysis.settings import CONFIG_VARS, CREDENTIAL_VARS, credential_status
-from delivery_analysis.store import comparison
+from delivery_analysis.store import cohort, comparison, project_selection
 from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import (
     add_repo, detail_progress, list_selected, remove_repo, resolve as resolve_selected,
@@ -36,6 +42,7 @@ from delivery_analysis.store.repo_selection import (
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.sync.runner import utc_now_iso
 from delivery_analysis.teams.reconcile import create_team, reconcile_team
+from delivery_analysis.teams.yaml_io import TeamsFileError, export_data, import_data, load_text
 
 PLANNED_SOURCES = ("bitbucket", "jira", "claude_code_analytics", "confluence")
 
@@ -64,6 +71,29 @@ class IdentityIn(BaseModel):
 
 class RepoIn(BaseModel):
     repo: str
+
+
+class ProjectIn(BaseModel):
+    project: str
+    points_field: Optional[str] = None
+
+
+class StatusIn(BaseModel):
+    status: str
+    category: str
+
+
+class TeamsFileIn(BaseModel):
+    filename: str
+    content: str
+
+
+class CohortIn(BaseModel):
+    level: str
+    day0: str
+
+
+MAX_TEAMS_FILE = 5_000_000
 
 
 class RefreshIn(BaseModel):
@@ -121,11 +151,20 @@ def _age_minutes(ctx: AppContext, last_run: Optional[str]) -> Optional[int]:
     return int((ctx.clock() - then).total_seconds() // 60)
 
 
-def _refresh_state(ctx: AppContext) -> Dict[str, Any]:
+def _refresh_state(ctx: AppContext, labels: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     state = ctx.worker.state()
     state["error"] = ctx.clean(state["error"])
     state["summary"] = ctx.clean(state["summary"])
+    names = labels or {}
+    state["current"] = [
+        {**c, "label": f"{c['connector']}/{names.get(c['scope'], c['scope'])}"} for c in state.get("current") or []
+    ]
     return state
+
+
+def _activity(ctx: AppContext, connector: str, scope: str) -> Dict[str, bool]:
+    """syncing: this scope is syncing now; queued: the running refresh will reach it later."""
+    return ctx.worker.activity(connector, scope)
 
 
 def _anything_stale(ctx: AppContext, conn: sqlite3.Connection) -> bool:
@@ -158,6 +197,17 @@ def build_router(ctx: AppContext) -> APIRouter:
                     counts[member["status"]] = member["n"]
                 out.append({**dict(row), "repos": _team_repos(conn, row["team_id"]), "members": counts})
             return {"teams": out}
+
+    @router.get("/teams/export")
+    def teams_export() -> Response:
+        with _db(ctx) as conn:
+            payload = export_data(conn)
+        body = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        filename = f"teams-{utc_now_iso()[:10]}.json"
+        return Response(
+            content=body.encode("utf-8"), media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @router.get("/teams/{team_id}")
     def team(team_id: str) -> Dict[str, Any]:
@@ -198,7 +248,8 @@ def build_router(ctx: AppContext) -> APIRouter:
                 state = states.get((row["source"], row["repository_id"])) or {}
                 done, total = detail_progress(conn, row["repository_id"])
                 out.append({**row, "status": state.get("status", "never"), "last_run": state.get("last_run"),
-                            "error": ctx.clean(state.get("error")), "detail_done": done, "detail_total": total})
+                            "error": ctx.clean(state.get("error")), "detail_done": done, "detail_total": total,
+                            **_activity(ctx, row["source"], row["repository_id"])})
             return {"repos": out}
 
     @router.get("/sources")
@@ -215,13 +266,24 @@ def build_router(ctx: AppContext) -> APIRouter:
                 "error": ctx.clean(state["error"]),
                 "failed": bool(state["stale"]),
                 "age_minutes": _age_minutes(ctx, state["last_run"]),
+                **_activity(ctx, state["connector"], state["scope"]),
             } for state in list_sync_states(conn)]
+        refresh = _refresh_state(ctx, labels)
+        known = {(row["connector"], row["scope"]) for row in rows}
+        for current in refresh["current"]:  # a first sync has no stored state yet; show it while it runs
+            if (current["connector"], current["scope"]) not in known:
+                rows.append({
+                    "connector": current["connector"], "scope": current["scope"],
+                    "label": labels.get(current["scope"], current["scope"]), "status": "never",
+                    "last_run": None, "error": None, "failed": False, "age_minutes": None,
+                    "syncing": True, "queued": False,
+                })
         return {
             "sources": rows,
             "configured": configured,
             "waiting": [name for name in PLANNED_SOURCES if name not in configured],
             "refresh_after_minutes": ctx.settings.refresh_after_minutes,
-            "refresh": _refresh_state(ctx),
+            "refresh": refresh,
         }
 
     @router.get("/metrics")
@@ -518,6 +580,120 @@ def build_router(ctx: AppContext) -> APIRouter:
         if not removed:
             raise HTTPException(status_code=404, detail="No selected repository matches that id.")
         return {"removed": removed}
+
+    @router.get("/projects")
+    def projects() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            states = {s["scope"]: s for s in list_sync_states(conn) if s["connector"] == "jira"}
+            out = []
+            for row in project_selection.list_projects(conn, "jira"):
+                key = row["project_key"]
+                state = states.get(key) or {}
+                out.append({
+                    "project_key": key, "name": row["name"], "project_id": row["project_id"],
+                    "story_points_field": row["story_points_field"], "added_at": row["added_at"],
+                    "status": state.get("status", "never"), "last_run": state.get("last_run"),
+                    "error": ctx.clean(state.get("error")),
+                    "issues": project_selection.issue_count(conn, "jira", key),
+                    "unmapped": project_selection.unmapped_seen(conn, "jira", key),
+                    **_activity(ctx, "jira", key),
+                })
+            return {"projects": out}
+
+    @router.get("/projects/available")
+    def available_projects() -> Dict[str, Any]:
+        try:
+            return {"projects": visible_projects(jira_client(ctx.environ, ctx.transport))}
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+
+    @router.post("/projects")
+    def add_project(body: ProjectIn) -> Dict[str, Any]:
+        try:
+            key = parse_project(body.project)
+            client = jira_client(ctx.environ, ctx.transport)
+            with _db(ctx) as conn:
+                selected = select_project(conn, client, key, utc_now_iso(), points_field=body.points_field,
+                                          hint="Choose a story points field.")
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+        return {"project_key": selected.key, "name": selected.name, "project_id": selected.project_id,
+                "story_points_field": selected.points_field, "mapped": selected.mapped,
+                "unmapped": selected.unmapped}
+
+    def _selected_key(conn: sqlite3.Connection, key: str) -> str:
+        key = key.strip().upper()
+        if project_selection.get_project(conn, "jira", key) is None:
+            raise HTTPException(status_code=404, detail="No selected project matches that key.")
+        return key
+
+    @router.delete("/projects/{key}")
+    def remove_project(key: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            removed = project_selection.remove_project(conn, "jira", key.strip().upper())
+        if not removed:
+            raise HTTPException(status_code=404, detail="No selected project matches that key.")
+        return {"removed": removed}
+
+    @router.get("/projects/{key}/statuses")
+    def project_statuses(key: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            key = _selected_key(conn, key)
+            current = project_selection.status_map(conn, "jira", key)
+        try:
+            names = status_names(jira_client(ctx.environ, ctx.transport), key)
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+        statuses = [{"name": name, "category": current.get(name)} for name in sorted(names | set(current))]
+        return {"statuses": statuses, "categories": list(project_selection.CATEGORIES)}
+
+    @router.put("/projects/{key}/statuses")
+    def map_status(key: str, body: StatusIn) -> Dict[str, Any]:
+        if body.category not in project_selection.CATEGORIES:
+            raise HTTPException(status_code=400, detail="Category must be one of: "
+                                + ", ".join(project_selection.CATEGORIES) + ".")
+        if not body.status.strip():
+            raise HTTPException(status_code=400, detail="Name the status to map.")
+        with _db(ctx) as conn:
+            key = _selected_key(conn, key)
+            project_selection.set_status(conn, "jira", key, body.status, body.category)
+        return {"project_key": key, "status": body.status, "category": body.category}
+
+    @router.post("/teams/import")
+    def teams_import(body: TeamsFileIn) -> Dict[str, Any]:
+        if len(body.content) > MAX_TEAMS_FILE:
+            raise HTTPException(status_code=400, detail="The file is too large (over 5 MB).")
+        suffix = PurePosixPath(body.filename.replace("\\", "/")).suffix
+        with _db(ctx) as conn:
+            try:
+                data = load_text(body.content, suffix, "The uploaded file")
+                return {"lines": [ctx.clean(line) for line in import_data(conn, data, [], utc_now_iso())]}
+            except (TeamsFileError, ValueError, LookupError) as exc:
+                raise _fail(ctx, 400, exc)
+
+    @router.get("/cohort")
+    def cohort_list() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"members": cohort.list_members(conn), "levels": list(cohort.LEVELS)}
+
+    @router.put("/cohort/{person_id}")
+    def cohort_set(person_id: str, body: CohortIn) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                cohort.set_member(conn, person_id, body.level, body.day0)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+            return next(row for row in cohort.list_members(conn) if row["person_id"] == person_id)
+
+    @router.delete("/cohort/{person_id}")
+    def cohort_remove(person_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            removed = cohort.remove_member(conn, person_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="That person is not in the cohort.")
+        return {"removed": True}
 
     @router.post("/refresh")
     def refresh(body: RefreshIn) -> Dict[str, Any]:

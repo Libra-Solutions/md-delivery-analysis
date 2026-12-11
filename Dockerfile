@@ -17,7 +17,10 @@ FROM python:3.13-slim
 # git: the "code" command clones Bitbucket repositories.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
+# safe.directory: clones live on the /home mount, whose files App Service owns as another user, so git would
+# otherwise refuse them with "detected dubious ownership". The container is single-purpose, so trust every path.
 
 COPY --from=ghcr.io/astral-sh/uv:0.5 /uv /usr/local/bin/uv
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
@@ -42,7 +45,7 @@ RUN uv sync --frozen --no-dev
 COPY --from=web /web/.next/standalone ./web-server
 COPY --from=web /web/.next/static ./web-server/.next/static
 COPY scripts/start.sh ./scripts/start.sh
-RUN chmod +x ./scripts/start.sh
+RUN sed -i 's/\r$//' ./scripts/start.sh && chmod +x ./scripts/start.sh
 
 # The SQLite database lives in /home/data. On App Service, /home is persistent storage
 # (WEBSITES_ENABLE_APP_SERVICE_STORAGE=true), mounted over the network at start-up:

@@ -5,7 +5,7 @@ import { apiOrigin, cachedGet } from "@/lib/server-api";
 import { decide, whoIs } from "@/lib/session-check";
 
 /** Reads that report live progress, so they must never be served from the cache. */
-const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/health"]);
+const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/projects", "/api/health"]);
 
 // x-internal-token is how this server's own renders prove themselves to FastAPI; a browser must never set it.
 const DROP_REQUEST = ["host", "connection", "content-length", "accept-encoding", "x-internal-token"];

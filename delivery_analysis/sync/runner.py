@@ -110,7 +110,42 @@ def _counts_text(counts: Counter) -> str:
     return "rows by kind: " + " ".join(parts) if parts else "rows by kind: none"
 
 
+ProgressFn = Callable[[str, str, str], None]
+
+
+def _safe_progress(progress: Optional[ProgressFn]) -> ProgressFn:
+    """Wrap the progress callback (connector, scope, "start" or "finish") so it can never break a sync."""
+
+    def report(connector: str, scope: str, phase: str) -> None:
+        if progress is None:
+            return
+        try:
+            progress(connector, scope, phase)
+        except Exception:
+            pass
+
+    return report
+
+
 def _run_job(
+    conn: sqlite3.Connection,
+    lock: threading.Lock,
+    connector: Connector,
+    scope: str,
+    overlap_hours: float,
+    redact_values: Sequence[str],
+    now: Callable[[], str],
+    emit: Callable[[str], None],
+    progress: ProgressFn = _safe_progress(None),
+) -> SourceResult:
+    progress(connector.name, scope, "start")
+    try:
+        return _sync_scope(conn, lock, connector, scope, overlap_hours, redact_values, now, emit)
+    finally:
+        progress(connector.name, scope, "finish")
+
+
+def _sync_scope(
     conn: sqlite3.Connection,
     lock: threading.Lock,
     connector: Connector,
@@ -205,10 +240,11 @@ def _run_connector(
     redact_values: Sequence[str],
     now: Callable[[], str],
     emit: Callable[[str], None],
+    progress: ProgressFn = _safe_progress(None),
 ) -> List[SourceResult]:
     """One worker per connector: its scopes run one after another, in order."""
     return [
-        _run_job(conn, lock, connector, scope, overlap_hours, redact_values, now, emit)
+        _run_job(conn, lock, connector, scope, overlap_hours, redact_values, now, emit, progress)
         for scope in scopes
     ]
 
@@ -222,9 +258,13 @@ def run_sync(
     redact_values: Sequence[str] = (),
     now: Callable[[], str] = utc_now_iso,
     log: Optional[Callable[[str], None]] = None,
+    progress: Optional[ProgressFn] = None,
 ) -> List[SourceResult]:
-    """Sync every connector in its own thread (scopes in order), one writer at a time."""
+    """Sync every connector in its own thread (scopes in order), one writer at a time.
+
+    progress, when given, hears (connector, scope, "start") and (connector, scope, "finish") for each scope."""
     emit = _safe_emit(log)
+    report = _safe_progress(progress)
     lock = threading.Lock()
     failures: List[SourceResult] = []
     jobs: List[Tuple[Connector, List[str]]] = []
@@ -257,7 +297,7 @@ def run_sync(
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
         futures = [
             pool.submit(
-                _run_connector, conn, lock, connector, scopes, overlap_hours, redact_values, now, emit
+                _run_connector, conn, lock, connector, scopes, overlap_hours, redact_values, now, emit, report
             )
             for connector, scopes in jobs
         ]

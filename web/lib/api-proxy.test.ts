@@ -27,6 +27,7 @@ describe("api proxy", () => {
     expect(isCacheable("GET", "/api/sources")).toBe(false);
     expect(isCacheable("GET", "/api/version")).toBe(false);
     expect(isCacheable("GET", "/api/repos")).toBe(false);
+    expect(isCacheable("GET", "/api/projects")).toBe(false);
     expect(isCacheable("POST", "/api/teams")).toBe(false);
   });
 

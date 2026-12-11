@@ -15,6 +15,7 @@ from delivery_analysis.metrics.impact_build import rebuild_impact
 from delivery_analysis.metrics.sprints import derive_sprints
 from delivery_analysis.settings import Settings, redact, secret_values
 from delivery_analysis.sync.runner import SourceResult, run_sync, utc_now_iso
+from delivery_analysis.teams.auto import discover_selected_teams
 from delivery_analysis.teams.reconcile import reconcile_all, stale_repo_keys
 from delivery_analysis.tokens.rebuild import rebuild as rebuild_tokens
 
@@ -50,6 +51,7 @@ def sync_and_reconcile(
     only: Optional[str] = None,
     log: Optional[Callable[[str], None]] = None,
     fetch_code: bool = False,
+    progress: Optional[Callable[[str, str, str], None]] = None,
 ) -> Tuple[List[SourceResult], List[str], int]:
     """Sync, then update every team. Returns (results, team summary lines, failed team count).
 
@@ -57,7 +59,8 @@ def sync_and_reconcile(
     """
     secrets = secret_values(environ)
     results = run_sync(
-        conn, connectors, overlap_hours=settings.overlap_hours, only=only, redact_values=secrets, log=log
+        conn, connectors, overlap_hours=settings.overlap_hours, only=only, redact_values=secrets, log=log,
+        progress=progress,
     )
     notice_lines: List[str] = []
     for connector in connectors:
@@ -77,6 +80,16 @@ def sync_and_reconcile(
         except Exception as exc:
             link_lines = []
             _failed(link_lines, "Issue link pass failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+    discovery_lines: List[str] = []
+    if only is None or only == "bitbucket":
+        try:
+            with _step("team discovery"):
+                for line in discover_selected_teams(conn, utc_now_iso(), settings.window_days):
+                    line = redact(line, secrets)
+                    logger.info("after sync: team discovery: %s", line)
+                    discovery_lines.append(line)
+        except Exception as exc:  # discovery must never fail the sync
+            _failed(discovery_lines, "Team discovery failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
     try:
         with _step("team update"):
             lines, failed_teams = reconcile_all(
@@ -119,4 +132,4 @@ def sync_and_reconcile(
                 lines.extend(summary.lines())
     except Exception as exc:  # attribution must never fail the sync
         _failed(lines, "Token attribution failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
-    return results, notice_lines + link_lines + lines, failed_teams
+    return results, notice_lines + link_lines + discovery_lines + lines, failed_teams

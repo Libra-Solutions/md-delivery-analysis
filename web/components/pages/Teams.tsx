@@ -12,6 +12,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useApi, useWrite } from "@/lib/query";
 import { useFilters, useSetParam } from "@/lib/filters";
+import { Cohort, TeamsFile } from "@/components/pages/TeamsData";
 
 type TeamRow = {
   team_id: string; name: string; repos: { repository_id: string; name?: string }[];
@@ -278,6 +279,8 @@ export function TeamsView() {
           )
         ) : null}
       </VStack>
+      <Cohort />
+      <TeamsFile />
     </VStack>
   );
 }

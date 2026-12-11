@@ -80,6 +80,13 @@ describe("Header", () => {
     expect(state.recheck).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshing_badge_names_the_current_scope_with_a_spinner", () => {
+    state.sources = { ...sources(true), refresh: { running: true, current: [{ connector: "jira", scope: "MD", label: "jira/MD" }] } };
+    render(<Header />);
+    expect(screen.getByText("refreshing jira/MD")).toBeInTheDocument();
+    expect(screen.getByLabelText("Sync running")).toBeInTheDocument();
+  });
+
   it("polls_only_while_running", () => {
     vi.useFakeTimers();
     try {

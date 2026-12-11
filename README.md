@@ -97,7 +97,7 @@ cp .env.example .env                       (Windows: copy), then fill in the val
 uv run delivery-analysis doctor            shows which credentials are present (names only)
 
 uv run delivery-analysis repos add bitbucket:WORKSPACE/REPO     select a repository (checks access first)
-uv run delivery-analysis projects add jira:KEY                  select a Jira project
+uv run delivery-analysis projects add jira:KEY                  select a Jira project (or use the app's Selection page)
 uv run delivery-analysis teams discover --repo bitbucket:REPO --save NAME   build a team from commits
 
 uv run delivery-analysis sync              sync every configured source
@@ -214,6 +214,8 @@ The hosted app asks everyone to sign in with an email and password, and only peo
 
 `scripts/start.sh` creates a random `INTERNAL_API_TOKEN` at each start and gives it to both processes: the Next server's own page renders use it to read from FastAPI, and the Next `/api` proxy drops any copy a browser sends. You do not need to set it.
 
+Teams and the AI uplift cohort need no command line on the host. After the first sync, each selected Bitbucket repository gets a team discovered from its commits. To bring over the teams, identity links and cohort you built on a laptop, run `uv run delivery-analysis teams export teams.json` there (or use **Download teams file** on the laptop's Teams page), then open the hosted app's **Setup > Teams** page and choose the file in the **Teams file** picker. The image has no PyYAML, so upload JSON. The cohort can also be edited on that page.
+
 Run one instance only, because SQLite cannot be shared between instances. The image sets `SQLITE_JOURNAL_MODE=DELETE`, because WAL mode is unsafe on the network storage behind `/home`. `BIND_HOST` (default `127.0.0.1`, `0.0.0.0` in the image) sets the listen address.
 
 ---
@@ -230,10 +232,14 @@ The commands above are the short path. These sections add the detail for each so
 |---------|--------------|
 | `uv run delivery-analysis teams discover --repo bitbucket:REPO --since 90d` | Show who committed to the repository in the window. Saves nothing. Possible duplicates and bots are flagged |
 | `uv run delivery-analysis teams discover --repo bitbucket:REPO --save NAME` | Create a team with that name and load its roster |
-| `uv run delivery-analysis teams import FILE --repo bitbucket:REPO` | Load teams from a `.json` or `.yaml` file |
-| `uv run delivery-analysis teams export FILE [--team NAME]` | Write active members to a `.json` or `.yaml` file |
+| `uv run delivery-analysis teams import FILE [--repo bitbucket:REPO]` | Load teams, identity links and the AI uplift cohort from a `.json` or `.yaml` file |
+| `uv run delivery-analysis teams export FILE [--team NAME]` | Write teams (repositories, active members and their accounts) and the cohort to a `.json` or `.yaml` file |
 
-After `delivery-analysis sync`, every team is updated: new committers are added, people with no commit in the window become inactive (never deleted), and your edits are kept. A failed sync never marks anyone inactive. `config/teams.yaml` is a local, git-ignored file; see `config/teams.example.yaml`.
+After every sync (`delivery-analysis sync`, or **Refresh now** in the web app), each selected Bitbucket repository that has commits but is in no team yet gets a team of its own, named after the repository slug (`workspace/slug` if the slug is taken), and its roster is discovered the same way as `teams discover --save`. A repository already in a team is never given a second one, and existing teams and your edits are never overwritten. Then every team is updated: new committers are added, people with no commit in the window become inactive (never deleted), and your edits are kept. A failed sync never marks anyone inactive. `config/teams.yaml` is a local, git-ignored file; see `config/teams.example.yaml`.
+
+The teams file is JSON (or YAML with PyYAML installed). Each team has a `name`, optional `repos` (`bitbucket:workspace/slug`) and `window_days`, and `members` with `name` and any of `emails`, `user` (GitHub login) and `accounts` (`{"bitbucket": [...], "jira": [...]}`). An optional top-level `cohort` lists people with `level` (`Mid` or `Senior`) and `day0` (`YYYY-MM-DD`). On import, a team is matched by name, then by having exactly the same repositories (so a team discovered on the hosted app takes in a laptop team of a different name), and is otherwise created; a repository that is not selected in that app is skipped with a message. People are matched by any email or account and linked by hand (discovery never moves those links); cohort entries are matched by email or account, then by exact name. The whole file is checked before anything is written. Importing the same file again changes nothing.
+
+In the web app, **Setup > Teams** has the same flow: **Download teams file** saves the export, the **Teams file** picker imports a `.json` file, and **AI uplift cohort** lists the cohort and adds (person, level, Day 0) or removes people, like `cohort set`, `cohort list` and `cohort remove`.
 
 ### Bitbucket sync
 
@@ -253,8 +259,8 @@ The first sync covers the last 90 days. Pull request detail (merge time, review 
 `delivery-analysis` can sync issues, status history, story points and issue links from a Jira Cloud project into the local database.
 
 1. Put an Atlassian API token in `.env` as `ATLASSIAN` and the account email as `ATLASSIAN_EMAIL` (`JIRA_BASE_URL` defaults to `https://YOUR-SITE.atlassian.net`; a scoped token needs `https://api.atlassian.com/ex/jira/<cloudId>`).
-2. Select a project (this checks access, picks the story points field by how many issues fill it, and seeds the status map): `uv run delivery-analysis projects add jira:MD`
-3. Map any status the defaults do not know: `uv run delivery-analysis projects map jira:MD "Some Status" in_review` (categories: `todo`, `in_progress`, `in_review`, `done`, `dropped`). A sync stops with the list of unmapped statuses until they are mapped.
+2. Select a project (this checks access, picks the story points field by how many issues fill it, and seeds the status map). In the web app, open **Setup > Selection**, enter the project under **Jira projects** and choose **Add project**; it accepts a key (`MD`), `jira:MD`, an issue key (`MD-123`) or a Jira link such as `https://YOUR-SITE.atlassian.net/browse/MD-123` or `.../jira/software/projects/MD/boards/1`. **List Jira projects** shows the projects the token can see, and **Story points field** overrides the detected field. From the command line: `uv run delivery-analysis projects add jira:MD`
+3. Map any status the defaults do not know: on the Selection page choose **Statuses** next to the project and pick a category for each status, or run `uv run delivery-analysis projects map jira:MD "Some Status" in_review` (categories: `todo`, `in_progress`, `in_review`, `done`, `dropped`). A sync stops with the list of unmapped statuses until they are mapped.
 4. Sync: `uv run delivery-analysis sync --source jira`, then `uv run delivery-analysis projects list` to see status, issue count and points field.
 
 `COMPLETED` is done and `DISREGARD` is `dropped` (never counted as done). Cycle time starts at the first `In Progress`. Epics, Initiatives and sub-tasks are stored but flagged `counts_for_impact = 0`. Pull requests are linked to issues when the issue key (for example `MD-12`) appears in the title or branch name; the sync prints "N of M pull requests have an issue key".

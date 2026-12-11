@@ -8,7 +8,8 @@ from datetime import date
 LEVELS = ("Mid", "Senior")
 
 
-def set_member(conn: sqlite3.Connection, person_id: str, level: str, day0: str) -> None:
+def validate(level: str, day0: str) -> None:
+    """Raise ValueError unless level is Mid or Senior and day0 is a YYYY-MM-DD date."""
     if level not in LEVELS:
         raise ValueError(f"Level must be Mid or Senior, not {level!r}.")
     try:
@@ -17,6 +18,10 @@ def set_member(conn: sqlite3.Connection, person_id: str, level: str, day0: str) 
         raise ValueError(f"Day 0 must be a date like 2026-09-19, not {day0!r}.")
     if parsed.isoformat() != day0:
         raise ValueError(f"Day 0 must be a date like 2026-09-19, not {day0!r}.")
+
+
+def set_member(conn: sqlite3.Connection, person_id: str, level: str, day0: str) -> None:
+    validate(level, day0)
     if conn.execute("SELECT 1 FROM person WHERE person_id = ?", (person_id,)).fetchone() is None:
         raise LookupError(f"No person with id {person_id!r}.")
     with conn:
