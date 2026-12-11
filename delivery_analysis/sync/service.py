@@ -50,6 +50,7 @@ def sync_and_reconcile(
     only: Optional[str] = None,
     log: Optional[Callable[[str], None]] = None,
     fetch_code: bool = False,
+    progress: Optional[Callable[[str, str, str], None]] = None,
 ) -> Tuple[List[SourceResult], List[str], int]:
     """Sync, then update every team. Returns (results, team summary lines, failed team count).
 
@@ -57,7 +58,8 @@ def sync_and_reconcile(
     """
     secrets = secret_values(environ)
     results = run_sync(
-        conn, connectors, overlap_hours=settings.overlap_hours, only=only, redact_values=secrets, log=log
+        conn, connectors, overlap_hours=settings.overlap_hours, only=only, redact_values=secrets, log=log,
+        progress=progress,
     )
     notice_lines: List[str] = []
     for connector in connectors:

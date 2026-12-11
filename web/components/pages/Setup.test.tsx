@@ -28,7 +28,7 @@ vi.mock("@/lib/query", () => ({
   recheckVersion: vi.fn(),
 }));
 
-import { SelectionView, SettingsView } from "./Setup";
+import { SelectionView, SettingsView, SourcesView } from "./Setup";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -109,5 +109,52 @@ describe("Setup", () => {
     expect(screen.getByText("Europe/London")).toBeTruthy();
     expect(screen.getByText("90 days")).toBeTruthy();
     expect(screen.getByText("missing")).toBeTruthy();
+  });
+});
+
+describe("Setup sync cues", () => {
+  const saved = { ...fixtures };
+  afterEach(() => {
+    Object.assign(fixtures, saved);
+    delete fixtures["/api/sources"];
+  });
+
+  it("rows_show_syncing_and_queued", () => {
+    fixtures["/api/repos"] = {
+      repos: [{ repository_id: "{abc/1}", workspace: "acme", slug: "web", status: "ok", last_run: null,
+                detail_done: 3, detail_total: 4, syncing: true, queued: false }],
+    };
+    fixtures["/api/projects"] = {
+      projects: [{ project_key: "MD", name: "Move Docs", project_id: "10001", story_points_field: null,
+                   status: "never", last_run: null, issues: 0, unmapped: [], syncing: false, queued: true }],
+    };
+    render(<SelectionView />);
+    expect(screen.getByText("Syncing…")).toBeTruthy();
+    expect(screen.getByLabelText("Syncing")).toBeTruthy();
+    expect(screen.getByText("Queued")).toBeTruthy();
+  });
+
+  it("refresh_now_is_disabled_and_names_the_scope_while_running", () => {
+    fixtures["/api/sources"] = {
+      sources: [{ connector: "jira", scope: "MD", label: "MD", status: "never", last_run: null, error: null,
+                  failed: false, syncing: true, queued: false }],
+      configured: ["jira"], waiting: [],
+      refresh: { running: true, started_at: null, current: [{ connector: "jira", scope: "MD", label: "jira/MD" }] },
+    };
+    render(<SourcesView />);
+    const button = screen.getByRole("button", { name: /Refreshing…/ });
+    expect((button as HTMLButtonElement).disabled || button.getAttribute("aria-disabled") === "true").toBe(true);
+    expect(screen.getByText(/now: jira\/MD/)).toBeTruthy();
+    expect(screen.getByText("Syncing…")).toBeTruthy();
+  });
+
+  it("idle_sources_offer_refresh_now", () => {
+    fixtures["/api/sources"] = {
+      sources: [{ connector: "jira", scope: "MD", label: "MD", status: "ok", last_run: null, error: null, failed: false }],
+      configured: ["jira"], waiting: [], refresh: { running: false },
+    };
+    render(<SourcesView />);
+    expect(screen.getByRole("button", { name: "Refresh now" })).toBeTruthy();
+    expect(screen.queryByText("Syncing…")).toBeNull();
   });
 });
