@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any, Dict, Iterator, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -32,7 +34,7 @@ from delivery_analysis.metrics.weekly_points import weekly_points
 from delivery_analysis.metrics.tickets import ticket_costs
 from delivery_analysis.metrics.window import ISO_Z, Window, make_window
 from delivery_analysis.settings import CONFIG_VARS, CREDENTIAL_VARS, credential_status
-from delivery_analysis.store import comparison, project_selection
+from delivery_analysis.store import cohort, comparison, project_selection
 from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import (
     add_repo, detail_progress, list_selected, remove_repo, resolve as resolve_selected,
@@ -40,6 +42,7 @@ from delivery_analysis.store.repo_selection import (
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.sync.runner import utc_now_iso
 from delivery_analysis.teams.reconcile import create_team, reconcile_team
+from delivery_analysis.teams.yaml_io import TeamsFileError, export_data, import_data, load_text
 
 PLANNED_SOURCES = ("bitbucket", "jira", "claude_code_analytics", "confluence")
 
@@ -78,6 +81,19 @@ class ProjectIn(BaseModel):
 class StatusIn(BaseModel):
     status: str
     category: str
+
+
+class TeamsFileIn(BaseModel):
+    filename: str
+    content: str
+
+
+class CohortIn(BaseModel):
+    level: str
+    day0: str
+
+
+MAX_TEAMS_FILE = 5_000_000
 
 
 class RefreshIn(BaseModel):
@@ -181,6 +197,17 @@ def build_router(ctx: AppContext) -> APIRouter:
                     counts[member["status"]] = member["n"]
                 out.append({**dict(row), "repos": _team_repos(conn, row["team_id"]), "members": counts})
             return {"teams": out}
+
+    @router.get("/teams/export")
+    def teams_export() -> Response:
+        with _db(ctx) as conn:
+            payload = export_data(conn)
+        body = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        filename = f"teams-{utc_now_iso()[:10]}.json"
+        return Response(
+            content=body.encode("utf-8"), media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @router.get("/teams/{team_id}")
     def team(team_id: str) -> Dict[str, Any]:
@@ -631,6 +658,42 @@ def build_router(ctx: AppContext) -> APIRouter:
             key = _selected_key(conn, key)
             project_selection.set_status(conn, "jira", key, body.status, body.category)
         return {"project_key": key, "status": body.status, "category": body.category}
+
+    @router.post("/teams/import")
+    def teams_import(body: TeamsFileIn) -> Dict[str, Any]:
+        if len(body.content) > MAX_TEAMS_FILE:
+            raise HTTPException(status_code=400, detail="The file is too large (over 5 MB).")
+        suffix = PurePosixPath(body.filename.replace("\\", "/")).suffix
+        with _db(ctx) as conn:
+            try:
+                data = load_text(body.content, suffix, "The uploaded file")
+                return {"lines": [ctx.clean(line) for line in import_data(conn, data, [], utc_now_iso())]}
+            except (TeamsFileError, ValueError, LookupError) as exc:
+                raise _fail(ctx, 400, exc)
+
+    @router.get("/cohort")
+    def cohort_list() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"members": cohort.list_members(conn), "levels": list(cohort.LEVELS)}
+
+    @router.put("/cohort/{person_id}")
+    def cohort_set(person_id: str, body: CohortIn) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                cohort.set_member(conn, person_id, body.level, body.day0)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+            return next(row for row in cohort.list_members(conn) if row["person_id"] == person_id)
+
+    @router.delete("/cohort/{person_id}")
+    def cohort_remove(person_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            removed = cohort.remove_member(conn, person_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="That person is not in the cohort.")
+        return {"removed": True}
 
     @router.post("/refresh")
     def refresh(body: RefreshIn) -> Dict[str, Any]:

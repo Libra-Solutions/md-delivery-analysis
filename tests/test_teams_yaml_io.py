@@ -129,3 +129,130 @@ def test_members_with_only_a_github_login_are_pinned(conn, tmp_path, make_id):
         "JOIN person p ON p.person_id = m.person_id"
     ).fetchall()
     assert {row["name"]: row["pinned"] for row in rows} == {"Ann Example": 0, "Gus Hub": 1}
+
+
+def select(conn, repository_id, workspace, slug):
+    conn.execute(
+        "INSERT INTO repo_selection (source, repository_id, workspace, slug, added_at) VALUES ('bitbucket', ?, ?, ?, ?)",
+        (repository_id, workspace, slug, NOW),
+    )
+
+
+FULL = {
+    "teams": [
+        {
+            "name": "Core",
+            "repos": ["bitbucket:acme/core", "bitbucket:acme/missing"],
+            "window_days": 60,
+            "members": [
+                {"name": "Ann Example", "emails": ["ann@corp.example"], "accounts": {"bitbucket": ["{acc-ann}"]}},
+                {"name": "Jo Jira", "accounts": {"jira": ["acc-jo"]}},
+            ],
+        }
+    ],
+    "cohort": [
+        {"name": "Ann Example", "emails": ["ann@corp.example"], "level": "Mid", "day0": "2026-09-19"},
+        {"name": "Jo Jira", "level": "Senior", "day0": "2026-08-01"},
+    ],
+}
+
+
+def test_full_format_imports_repos_accounts_and_cohort_then_round_trips(conn, tmp_path, make_id):
+    select(conn, "{r-core}", "acme", "core")
+    lines = import_teams(conn, write_json(tmp_path, FULL), [], NOW, make_id)
+    assert lines[0] == "Team Core: 2 member(s) imported"
+    assert "bitbucket:acme/missing is not selected here" in lines[1]
+    assert lines[2] == "Cohort: 2 member(s) imported"
+    team = conn.execute("SELECT window_days FROM team").fetchone()
+    assert team["window_days"] == 60
+    assert [tuple(r) for r in conn.execute("SELECT repository_source, repository_id FROM team_repo")] == [
+        ("bitbucket", "{r-core}")
+    ]
+    assert conn.execute(
+        "SELECT manual FROM identity WHERE source = 'jira' AND account_id = 'acc-jo'"
+    ).fetchone()["manual"] == 1
+    pinned = {r["name"]: r["pinned"] for r in conn.execute(
+        "SELECT p.display_name AS name, m.pinned AS pinned FROM team_member m JOIN person p USING (person_id)"
+    )}
+    assert pinned == {"Ann Example": 0, "Jo Jira": 1}
+
+    out = tmp_path / "out.json"
+    export_teams(conn, out)
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["teams"][0]["repos"] == ["bitbucket:acme/core"]
+    assert data["teams"][0]["window_days"] == 60
+    ann = data["teams"][0]["members"][0]
+    assert ann == {"name": "Ann Example", "emails": ["ann@corp.example"], "accounts": {"bitbucket": ["{acc-ann}"]}}
+    assert data["cohort"] == [
+        {"name": "Ann Example", "emails": ["ann@corp.example"], "accounts": {"bitbucket": ["{acc-ann}"]},
+         "level": "Mid", "day0": "2026-09-19"},
+        {"name": "Jo Jira", "accounts": {"jira": ["acc-jo"]}, "level": "Senior", "day0": "2026-08-01"},
+    ]
+
+    before = counts(conn)
+    import_teams(conn, out, [], NOW, make_id)
+    assert counts(conn) == before
+
+
+def test_a_team_with_the_same_repositories_is_reused_under_its_own_name(conn, tmp_path, make_id):
+    from delivery_analysis.teams.reconcile import create_team
+
+    select(conn, "{r-core}", "acme", "core")
+    create_team(conn, "core", [("bitbucket", "{r-core}")], now=NOW, make_id=make_id)
+    payload = {"teams": [{"name": "My Team", "repos": ["bitbucket:acme/core"],
+                          "members": [{"name": "Ann Example", "emails": ["ann@corp.example"]}]}]}
+    lines = import_teams(conn, write_json(tmp_path, payload), [], NOW, make_id)
+    assert lines == ["Team My Team: 1 member(s) imported into existing team core (same repositories)"]
+    assert [r["name"] for r in conn.execute("SELECT name FROM team")] == ["core"]
+
+
+def test_cohort_entries_that_match_nobody_or_several_people_are_skipped(conn, tmp_path, make_id):
+    conn.execute("INSERT INTO person (person_id, display_name) VALUES ('p1', 'Sam Example')")
+    conn.execute("INSERT INTO person (person_id, display_name) VALUES ('p2', 'sam example')")
+    conn.execute("INSERT INTO person (person_id, display_name) VALUES ('p3', 'Bea Example')")
+    payload = {"teams": [], "cohort": [
+        {"name": "Sam Example", "level": "Mid", "day0": "2026-09-19"},
+        {"name": "Nobody Here", "level": "Mid", "day0": "2026-09-19"},
+        {"name": "bea example", "level": "Senior", "day0": "2026-09-01"},
+        {"name": "New Person", "emails": ["new@corp.example"], "level": "Mid", "day0": "2026-09-02"},
+    ]}
+    lines = import_teams(conn, write_json(tmp_path, payload), [], NOW, make_id)
+    assert lines[0] == "Cohort: 2 member(s) imported"
+    assert any("matches more than one person" in line for line in lines)
+    assert any("nobody named 'Nobody Here'" in line for line in lines)
+    names = {r["name"] for r in conn.execute(
+        "SELECT p.display_name AS name FROM cohort_member c JOIN person p USING (person_id)"
+    )}
+    assert names == {"Bea Example", "New Person"}
+
+
+@pytest.mark.parametrize("entry, message", [
+    ({"name": "Ann Example", "level": "Junior", "day0": "2026-09-19"}, "Level must be Mid or Senior"),
+    ({"name": "Ann Example", "level": "Mid", "day0": "19/09/2026"}, "Day 0 must be a date"),
+    ({"level": "Mid", "day0": "2026-09-19"}, "needs a name or emails"),
+])
+def test_a_bad_cohort_entry_rejects_the_whole_file(conn, tmp_path, make_id, entry, message):
+    payload = dict(PAYLOAD, cohort=[entry])
+    with pytest.raises(TeamsFileError, match=message):
+        import_teams(conn, write_json(tmp_path, payload), [], NOW, make_id)
+    assert counts(conn)["team"] == 0
+
+
+def test_export_of_one_team_keeps_only_its_cohort_members(conn, tmp_path, make_id):
+    payload = {"teams": [{"name": "Core", "members": [{"name": "Ann Example", "emails": ["ann@corp.example"]}]},
+                         {"name": "Other", "members": [{"name": "Bo Example", "emails": ["bo@corp.example"]}]}],
+               "cohort": [{"name": "Ann Example", "emails": ["ann@corp.example"], "level": "Mid", "day0": "2026-09-19"},
+                          {"name": "Bo Example", "emails": ["bo@corp.example"], "level": "Mid", "day0": "2026-09-19"}]}
+    import_teams(conn, write_json(tmp_path, payload), [], NOW, make_id)
+    out = tmp_path / "out.json"
+    export_teams(conn, out, "Core")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert [entry["name"] for entry in data["cohort"]] == ["Ann Example"]
+
+
+def test_load_text_reads_json_with_a_byte_order_mark():
+    from delivery_analysis.teams.yaml_io import load_text
+
+    assert load_text("\ufeff" + json.dumps(PAYLOAD), ".JSON") == PAYLOAD
+    with pytest.raises(TeamsFileError, match=".json, .yaml or .yml"):
+        load_text("{}", ".csv")
