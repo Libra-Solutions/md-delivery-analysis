@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 import { apiOrigin, cachedGet } from "@/lib/server-api";
 
 /** Reads that report live progress, so they must never be served from the cache. */
-const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/health"]);
+const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/projects", "/api/health"]);
 
 const DROP_REQUEST = ["host", "connection", "content-length", "accept-encoding"];
 const DROP_RESPONSE = ["content-length", "content-encoding", "transfer-encoding", "connection"];

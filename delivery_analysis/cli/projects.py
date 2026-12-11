@@ -6,16 +6,8 @@ from typing import Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
-from delivery_analysis.connectors.jira.client import (
-    JiraClient,
-    JiraError,
-    NotFoundError,
-    base_url_from,
-    jira_credentials,
-)
-from delivery_analysis.connectors.jira.connector import credential_problems
-from delivery_analysis.connectors.jira.fields import FieldCatalogue, detect_points_field
-from delivery_analysis.connectors.jira.statuses import seed_for
+from delivery_analysis.connectors.jira.client import JiraError
+from delivery_analysis.connectors.jira.selection import make_client, select_project
 from delivery_analysis.settings import Settings
 from delivery_analysis.store import project_selection
 from delivery_analysis.store.db import connect, migrate
@@ -56,75 +48,18 @@ def _key(value: str) -> str:
     return key.upper()
 
 
-def _client(environ: Mapping[str, str], transport: Optional[httpx.BaseTransport]) -> JiraClient:
-    email, token = jira_credentials(environ)
-    if not token:
-        raise ValueError(
-            "ATLASSIAN is not set. Create an Atlassian API token and put it in .env as ATLASSIAN, "
-            "with the account email as ATLASSIAN_EMAIL."
-        )
-    return JiraClient(email, token, base_url=base_url_from(environ), transport=transport)
-
-
-def _detect_points(client: JiraClient, key: str, catalogue: FieldCatalogue) -> Tuple[str, List[str]]:
-    candidates = catalogue.points_candidates()
-    if not candidates:
-        raise ValueError("No story points field exists on this site. Pass --points-field.")
-    page = client.search(f'project = "{key}" ORDER BY updated DESC', candidates)
-    issues = page.get("issues") or []
-    counts: Dict[str, int] = {
-        field: sum(1 for item in issues if (item.get("fields") or {}).get(field) is not None)
-        for field in candidates
-    }
-    chosen, reason = detect_points_field(counts)
-    lines = [f"  {field}: {counts[field]} of {len(issues)} sampled issues have a value" for field in candidates]
-    if chosen is None:
-        raise ValueError("\n".join(lines + [reason]))
-    return chosen, lines
-
-
 def _add(conn, args, environ, transport) -> int:
     key = _key(args.project)
-    client = _client(environ, transport)
-    problems = credential_problems(client)
-    if problems:
-        raise ValueError(" ".join(problems))
-    try:
-        info = client.project(key)
-    except NotFoundError:
-        raise ValueError(f"Project {key} was not found, or this token cannot browse it.") from None
-    catalogue = FieldCatalogue(client.fields())
-    detail: List[str] = []
-    if args.points_field:
-        field = args.points_field.strip()
-        if not catalogue.has(field):
-            raise ValueError(f"Field {field} was not found on this Jira site.")
-        points = field
-        detail.append(f"Story points field: {field} (chosen by you)")
-    else:
-        points, lines = _detect_points(client, key, catalogue)
-        detail.append(f"Story points field: {points}")
-        detail.extend(lines)
-    names = {
-        status["name"]
-        for issue_type in client.project_statuses(key)
-        for status in issue_type.get("statuses", [])
-    }
-    mapped, _ = seed_for(names)
-    project_selection.add_project(
-        conn, SOURCE, info.get("key") or key, str(info["id"]), info.get("name"), points, utc_now_iso()
-    )
-    project_key = info.get("key") or key
-    project_selection.seed_statuses(conn, SOURCE, project_key, mapped)
-    current = project_selection.status_map(conn, SOURCE, project_key)
-    still = sorted(name for name in names if name not in current)
-    print(f"Selected jira:{project_key} ({info.get('name')}, id {info['id']})")
-    for line in detail:
+    client = make_client(environ, transport)
+    selected = select_project(conn, client, key, utc_now_iso(), points_field=args.points_field)
+    project_key = selected.key
+    print(f"Selected jira:{project_key} ({selected.name}, id {selected.project_id})")
+    for line in selected.detail:
         print(line)
-    print(f"Statuses mapped: {len(current)} ({len(mapped)} from the defaults)")
-    if still:
+    print(f"Statuses mapped: {selected.mapped} ({selected.seeded} from the defaults)")
+    if selected.unmapped:
         print(f'Statuses that still need a mapping (run: delivery-analysis projects map jira:{project_key} "<status>" <category>):')
-        for name in still:
+        for name in selected.unmapped:
             print(f"  {name}")
     return 0
 

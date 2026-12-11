@@ -42,7 +42,7 @@ RUN uv sync --frozen --no-dev
 COPY --from=web /web/.next/standalone ./web-server
 COPY --from=web /web/.next/static ./web-server/.next/static
 COPY scripts/start.sh ./scripts/start.sh
-RUN chmod +x ./scripts/start.sh
+RUN sed -i 's/\r$//' ./scripts/start.sh && chmod +x ./scripts/start.sh
 
 # The SQLite database lives in /home/data. On App Service, /home is persistent storage
 # (WEBSITES_ENABLE_APP_SERVICE_STORAGE=true), mounted over the network at start-up:

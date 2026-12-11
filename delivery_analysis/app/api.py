@@ -13,6 +13,10 @@ from delivery_analysis.app.context import AppContext
 from delivery_analysis.cli.teams import parse_repo
 from delivery_analysis.connectors.bitbucket.client import BitbucketClient, BitbucketError
 from delivery_analysis.connectors.bitbucket.resolve import resolve_repository
+from delivery_analysis.connectors.jira.client import JiraError
+from delivery_analysis.connectors.jira.selection import (
+    make_client as jira_client, parse_project, select_project, status_names, visible_projects,
+)
 from delivery_analysis.connectors.registry import build_connectors
 from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
@@ -28,7 +32,7 @@ from delivery_analysis.metrics.weekly_points import weekly_points
 from delivery_analysis.metrics.tickets import ticket_costs
 from delivery_analysis.metrics.window import ISO_Z, Window, make_window
 from delivery_analysis.settings import CONFIG_VARS, CREDENTIAL_VARS, credential_status
-from delivery_analysis.store import comparison
+from delivery_analysis.store import comparison, project_selection
 from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import (
     add_repo, detail_progress, list_selected, remove_repo, resolve as resolve_selected,
@@ -64,6 +68,16 @@ class IdentityIn(BaseModel):
 
 class RepoIn(BaseModel):
     repo: str
+
+
+class ProjectIn(BaseModel):
+    project: str
+    points_field: Optional[str] = None
+
+
+class StatusIn(BaseModel):
+    status: str
+    category: str
 
 
 class RefreshIn(BaseModel):
@@ -518,6 +532,83 @@ def build_router(ctx: AppContext) -> APIRouter:
         if not removed:
             raise HTTPException(status_code=404, detail="No selected repository matches that id.")
         return {"removed": removed}
+
+    @router.get("/projects")
+    def projects() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            states = {s["scope"]: s for s in list_sync_states(conn) if s["connector"] == "jira"}
+            out = []
+            for row in project_selection.list_projects(conn, "jira"):
+                key = row["project_key"]
+                state = states.get(key) or {}
+                out.append({
+                    "project_key": key, "name": row["name"], "project_id": row["project_id"],
+                    "story_points_field": row["story_points_field"], "added_at": row["added_at"],
+                    "status": state.get("status", "never"), "last_run": state.get("last_run"),
+                    "error": ctx.clean(state.get("error")),
+                    "issues": project_selection.issue_count(conn, "jira", key),
+                    "unmapped": project_selection.unmapped_seen(conn, "jira", key),
+                })
+            return {"projects": out}
+
+    @router.get("/projects/available")
+    def available_projects() -> Dict[str, Any]:
+        try:
+            return {"projects": visible_projects(jira_client(ctx.environ, ctx.transport))}
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+
+    @router.post("/projects")
+    def add_project(body: ProjectIn) -> Dict[str, Any]:
+        try:
+            key = parse_project(body.project)
+            client = jira_client(ctx.environ, ctx.transport)
+            with _db(ctx) as conn:
+                selected = select_project(conn, client, key, utc_now_iso(), points_field=body.points_field,
+                                          hint="Choose a story points field.")
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+        return {"project_key": selected.key, "name": selected.name, "project_id": selected.project_id,
+                "story_points_field": selected.points_field, "mapped": selected.mapped,
+                "unmapped": selected.unmapped}
+
+    def _selected_key(conn: sqlite3.Connection, key: str) -> str:
+        key = key.strip().upper()
+        if project_selection.get_project(conn, "jira", key) is None:
+            raise HTTPException(status_code=404, detail="No selected project matches that key.")
+        return key
+
+    @router.delete("/projects/{key}")
+    def remove_project(key: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            removed = project_selection.remove_project(conn, "jira", key.strip().upper())
+        if not removed:
+            raise HTTPException(status_code=404, detail="No selected project matches that key.")
+        return {"removed": removed}
+
+    @router.get("/projects/{key}/statuses")
+    def project_statuses(key: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            key = _selected_key(conn, key)
+            current = project_selection.status_map(conn, "jira", key)
+        try:
+            names = status_names(jira_client(ctx.environ, ctx.transport), key)
+        except (ValueError, JiraError) as exc:
+            raise _fail(ctx, 400, exc)
+        statuses = [{"name": name, "category": current.get(name)} for name in sorted(names | set(current))]
+        return {"statuses": statuses, "categories": list(project_selection.CATEGORIES)}
+
+    @router.put("/projects/{key}/statuses")
+    def map_status(key: str, body: StatusIn) -> Dict[str, Any]:
+        if body.category not in project_selection.CATEGORIES:
+            raise HTTPException(status_code=400, detail="Category must be one of: "
+                                + ", ".join(project_selection.CATEGORIES) + ".")
+        if not body.status.strip():
+            raise HTTPException(status_code=400, detail="Name the status to map.")
+        with _db(ctx) as conn:
+            key = _selected_key(conn, key)
+            project_selection.set_status(conn, "jira", key, body.status, body.category)
+        return {"project_key": key, "status": body.status, "category": body.category}
 
     @router.post("/refresh")
     def refresh(body: RefreshIn) -> Dict[str, Any]:

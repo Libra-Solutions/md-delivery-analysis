@@ -4,7 +4,7 @@ import base64
 import logging
 import random
 import time
-from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
 import httpx
@@ -198,6 +198,18 @@ class JiraClient:
 
     def project(self, key: str) -> Dict[str, Any]:
         return self.get(f"/project/{quote(key, safe='')}")
+
+    def projects(self) -> List[Dict[str, Any]]:
+        """Every project this token can browse (`/project/search`, paged)."""
+        out: List[Dict[str, Any]] = []
+        start = 0
+        while True:
+            page = self.get("/project/search", {"startAt": start, "maxResults": 50}) or {}
+            values = page.get("values") or []
+            out.extend(values)
+            if page.get("isLast", True) or not values:
+                return out
+            start += len(values)
 
     def project_statuses(self, key: str) -> Any:
         return self.get(f"/project/{quote(key, safe='')}/statuses")

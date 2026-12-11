@@ -97,7 +97,7 @@ cp .env.example .env                       (Windows: copy), then fill in the val
 uv run delivery-analysis doctor            shows which credentials are present (names only)
 
 uv run delivery-analysis repos add bitbucket:WORKSPACE/REPO     select a repository (checks access first)
-uv run delivery-analysis projects add jira:KEY                  select a Jira project
+uv run delivery-analysis projects add jira:KEY                  select a Jira project (or use the app's Selection page)
 uv run delivery-analysis teams discover --repo bitbucket:REPO --save NAME   build a team from commits
 
 uv run delivery-analysis sync              sync every configured source
@@ -243,8 +243,8 @@ The first sync covers the last 90 days. Pull request detail (merge time, review 
 `delivery-analysis` can sync issues, status history, story points and issue links from a Jira Cloud project into the local database.
 
 1. Put an Atlassian API token in `.env` as `ATLASSIAN` and the account email as `ATLASSIAN_EMAIL` (`JIRA_BASE_URL` defaults to `https://YOUR-SITE.atlassian.net`; a scoped token needs `https://api.atlassian.com/ex/jira/<cloudId>`).
-2. Select a project (this checks access, picks the story points field by how many issues fill it, and seeds the status map): `uv run delivery-analysis projects add jira:MD`
-3. Map any status the defaults do not know: `uv run delivery-analysis projects map jira:MD "Some Status" in_review` (categories: `todo`, `in_progress`, `in_review`, `done`, `dropped`). A sync stops with the list of unmapped statuses until they are mapped.
+2. Select a project (this checks access, picks the story points field by how many issues fill it, and seeds the status map). In the web app, open **Setup > Selection**, enter the project under **Jira projects** and choose **Add project**; it accepts a key (`MD`), `jira:MD`, an issue key (`MD-123`) or a Jira link such as `https://YOUR-SITE.atlassian.net/browse/MD-123` or `.../jira/software/projects/MD/boards/1`. **List Jira projects** shows the projects the token can see, and **Story points field** overrides the detected field. From the command line: `uv run delivery-analysis projects add jira:MD`
+3. Map any status the defaults do not know: on the Selection page choose **Statuses** next to the project and pick a category for each status, or run `uv run delivery-analysis projects map jira:MD "Some Status" in_review` (categories: `todo`, `in_progress`, `in_review`, `done`, `dropped`). A sync stops with the list of unmapped statuses until they are mapped.
 4. Sync: `uv run delivery-analysis sync --source jira`, then `uv run delivery-analysis projects list` to see status, issue count and points field.
 
 `COMPLETED` is done and `DISREGARD` is `dropped` (never counted as done). Cycle time starts at the first `In Progress`. Epics, Initiatives and sub-tasks are stored but flagged `counts_for_impact = 0`. Pull requests are linked to issues when the issue key (for example `MD-12`) appears in the title or branch name; the sync prints "N of M pull requests have an issue key".

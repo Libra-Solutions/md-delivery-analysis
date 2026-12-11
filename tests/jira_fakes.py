@@ -177,6 +177,9 @@ class FakeJira:
             return httpx.Response(200, json=self.myself_body)
         if rest == "/field":
             return httpx.Response(200, json=self.fields)
+        if rest == "/project/search":
+            values = [{"id": p["id"], "key": p["key"], "name": p["name"]} for p in self.projects.values()]
+            return httpx.Response(200, json={"values": values, "isLast": True})
         parts = [part for part in rest.split("/") if part]
         if len(parts) >= 2 and parts[0] == "project":
             project = self.projects.get(parts[1])
