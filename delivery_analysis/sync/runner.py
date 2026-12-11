@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from delivery_analysis.connectors.base import Connector
 from delivery_analysis.model.records import Batch
@@ -14,6 +17,20 @@ from delivery_analysis.store import fetched_range, sync_state
 from delivery_analysis.store.upsert import write_batch
 
 _ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
+
+logger = logging.getLogger(__name__)
+
+# A long scope logs a "still running" line at most this often, so a quiet sync is visibly alive.
+PROGRESS_SECONDS = 60.0
+# Tables named in progress lines (row counts, not entities); other tables (properties, raw links) only add to the record total.
+COUNTED_TABLES: Dict[str, str] = {
+    "vcs_commit": "commits",
+    "change_request": "prs",
+    "change_event": "pr_events",
+    "review_comment": "comments",
+    "work_item": "tickets",
+    "claude_usage_day": "usage_days",
+}
 
 
 @dataclass
@@ -75,6 +92,24 @@ def _record_range(conn: sqlite3.Connection, connector: str, scope: str, since: O
             conn.execute("ROLLBACK")
 
 
+def scope_label(connector: Connector, scope: str) -> str:
+    """`connector/scope`, using the connector's readable name for the scope when it has one."""
+    describe = getattr(connector, "describe", None)
+    name = scope
+    if describe is not None:
+        try:
+            name = describe(scope) or scope
+        except Exception:
+            name = scope
+    return f"{connector.name}/{name}"
+
+
+def _counts_text(counts: Counter) -> str:
+    """Rows written per kind; a pull request's list row and detail row both count, so these are not entity counts."""
+    parts = [f"{label}={counts[table]}" for table, label in COUNTED_TABLES.items() if counts.get(table)]
+    return "rows by kind: " + " ".join(parts) if parts else "rows by kind: none"
+
+
 def _run_job(
     conn: sqlite3.Connection,
     lock: threading.Lock,
@@ -86,22 +121,37 @@ def _run_job(
     emit: Callable[[str], None],
 ) -> SourceResult:
     total = 0
+    label = scope_label(connector, scope)
+    counts: Counter = Counter()
+    began = time.monotonic()
     try:
         with lock:
             cursor = sync_state.get_cursor(conn, connector.name, scope)
         since = shift_cursor(cursor, overlap_hours / 24)
+        logger.info("%s: sync started (%s)", label, f"since {since}" if since else "full window")
+        last_progress = began
         for batch in connector.sync(scope, since):
             with lock:
                 total += _commit_batch(conn, connector.name, scope, batch, now())
+            counts.update(record.table for record in batch.records)
+            logger.debug("%s: batch of %d record(s) written", label, len(batch.records))
+            moment = time.monotonic()
+            if moment - last_progress >= PROGRESS_SECONDS:
+                last_progress = moment
+                logger.info("%s: still syncing after %.0fs, %d record(s) so far (%s)",
+                         label, moment - began, total, _counts_text(counts))
         with lock:
             _record_range(conn, connector.name, scope, since, cursor)
             sync_state.save_state(
                 conn, connector.name, scope, status="ok", error=None, records=total, now=now()
             )
+        logger.info("%s: sync finished in %.0fs, %d record(s) (%s)",
+                 label, time.monotonic() - began, total, _counts_text(counts))
         emit(f"{connector.name}/{scope}: ok, {total} record(s)")
         return SourceResult(connector.name, scope, "ok", total, None)
     except Exception as exc:
-        return _record_failure(conn, lock, connector.name, scope, total, exc, redact_values, now, emit)
+        return _record_failure(conn, lock, connector.name, scope, total, exc, redact_values, now, emit,
+                               label=label, began=began)
 
 
 def _record_failure(
@@ -114,9 +164,13 @@ def _record_failure(
     redact_values: Sequence[str],
     now: Callable[[], str],
     emit: Callable[[str], None],
+    label: Optional[str] = None,
+    began: Optional[float] = None,
 ) -> SourceResult:
     """Redact, persist (best effort) and report a failure without ever raising."""
     message = redact(str(exc) or exc.__class__.__name__, redact_values)
+    took = f" after {time.monotonic() - began:.0f}s" if began is not None else ""
+    logger.error("%s: sync failed%s, %d record(s) written: %s", label or f"{connector_name}/{scope}", took, total, message)
     try:
         with lock:
             sync_state.save_state(
@@ -193,7 +247,11 @@ def run_sync(
         except Exception:
             pass
         if scopes:
+            logger.info("%s: %d scope(s) to sync: %s", connector.name, len(scopes),
+                     ", ".join(scope_label(connector, scope).split("/", 1)[1] for scope in scopes))
             jobs.append((connector, scopes))
+        else:
+            logger.info("%s: nothing selected to sync", connector.name)
     if not jobs:
         return failures
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:

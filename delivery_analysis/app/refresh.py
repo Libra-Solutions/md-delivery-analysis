@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import threading
+import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
@@ -9,6 +11,7 @@ from typing import Any, Callable, Dict, Mapping, Optional
 import httpx
 
 from delivery_analysis.connectors.registry import build_connectors
+from delivery_analysis.logs import configure_logging
 from delivery_analysis.settings import Settings, redact, secret_values
 from delivery_analysis.store.db import connect, migrate
 from delivery_analysis.store.sync_state import clear_state, list_sync_states
@@ -17,6 +20,8 @@ from delivery_analysis.sync.runner import utc_now_iso
 from delivery_analysis.sync.service import sync_and_reconcile
 
 RunFn = Callable[[Optional[str], bool], str]
+
+log = logging.getLogger(__name__)
 
 BUSY_SUMMARY = "Skipped: a backfill or another sync is running. Refresh again once it finishes."
 
@@ -49,11 +54,19 @@ class RefreshWorker:
     def _work(self, source: Optional[str], full: bool) -> None:
         error: Optional[str] = None
         summary: Optional[str] = None
+        kind = "full" if full else "incremental"
+        log.info("refresh started: sources=%s mode=%s", source or "all", kind)
+        began = time.monotonic()
         try:
             result = self._run(source, full)
             summary = None if result is None else self._redact(result)
         except Exception as exc:
             error = self._redact(str(exc) or exc.__class__.__name__)
+        took = time.monotonic() - began
+        if error is None:
+            log.info("refresh finished in %.0fs: sources=%s mode=%s summary=%s", took, source or "all", kind, summary)
+        else:
+            log.error("refresh failed after %.0fs: sources=%s mode=%s error=%s", took, source or "all", kind, error)
         with self._lock:
             self._state.update({"running": False, "finished_at": utc_now_iso(), "error": error, "summary": summary})
 
@@ -68,6 +81,7 @@ class RefreshWorker:
 
 
 def _run_in_child(db_path: Path, settings: Settings, environ: Dict[str, str], source: Optional[str], full: bool) -> str:
+    configure_logging(environ)  # a spawned process starts with no logging set up
     return sync_runner(db_path, settings, environ)(source, full)
 
 

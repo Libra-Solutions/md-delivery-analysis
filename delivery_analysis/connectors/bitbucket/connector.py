@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set
@@ -22,6 +23,8 @@ from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import list_selected
 from delivery_analysis.sync.runner import utc_now_iso
 from delivery_analysis.teams.discover import window_start
+
+log = logging.getLogger(__name__)
 
 SOURCE = "bitbucket"
 PR_STATES = ["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]
@@ -65,6 +68,8 @@ class BitbucketConnector:
         self._window_days = window_days
         self._now = now
         self._remaining = 0
+        self._names: Dict[str, str] = {}
+        self._stats: Dict[str, Any] = {}
 
     # --- selection -------------------------------------------------------------------------
 
@@ -94,10 +99,19 @@ class BitbucketConnector:
         Going first, an unfinished repository gets the budget before another repository's detail backlog can use
         it up, so it is not listed again from the start on every run."""
         cursors = self._cursors()
-        scopes = sorted((row["repository_id"] for row in self._selected()),
+        selected = self._selected()
+        self._names = {row["repository_id"]: f"{row['workspace']}/{row['slug']}" for row in selected}
+        scopes = sorted((row["repository_id"] for row in selected),
                         key=lambda uuid: (cursors.get(uuid) is not None, cursors.get(uuid) or "", uuid))
         self._remaining = len(scopes)
         return scopes
+
+    def describe(self, scope: str) -> str:
+        """`workspace/slug` for a repository scope (its UUID), for log lines."""
+        if scope not in self._names:
+            for row in self._selected():
+                self._names[row["repository_id"]] = f"{row['workspace']}/{row['slug']}"
+        return self._names.get(scope, scope)
 
     def _selection_for(self, scope: str) -> Dict[str, str]:
         for row in self._selected():
@@ -146,10 +160,25 @@ class BitbucketConnector:
     def sync(self, scope: str, since: Optional[str]) -> Iterator[Batch]:
         selection = self._selection_for(scope)
         self._remaining = max(0, self._remaining - 1)
+        client = self._client
+        self._stats = {"commits": 0, "prs": 0, "detail_pending": 0, "detail_done": 0, "stopped": None}
+        before = (client.requests_made, client.waited + client.paused)
         try:
             yield from self._sync_selected(scope, selection["workspace"], since)
         except BudgetExhausted:
+            self._stats["stopped"] = "request budget used up"
             return  # the run budget is used up; the next sync continues
+        finally:
+            stats = self._stats
+            left = max(0, stats["detail_pending"] - stats["detail_done"])
+            log.info(
+                "bitbucket/%s: listed commits=%d prs=%d; pr detail fetched=%d remaining=%d; requests=%d "
+                "budget_left=%d waited=%.0fs%s",
+                self.describe(scope), stats["commits"], stats["prs"], stats["detail_done"], left,
+                client.requests_made - before[0], client.budget_left,
+                client.waited + client.paused - before[1],
+                f"; stopped early: {stats['stopped']}" if stats["stopped"] else "",
+            )
 
     def _sync_selected(self, scope: str, workspace: str, since: Optional[str]) -> Iterator[Batch]:
         repo_path = f"/repositories/{workspace}/{quote(scope, safe='')}"
@@ -181,6 +210,7 @@ class BitbucketConnector:
                 if committed is None or committed < window:
                     continue  # kept commits use the full window: author dates can be older than the cursor
                 recs, raw = normalize.commit_records(uuid, item)
+                self._stats["commits"] = self._stats.get("commits", 0) + 1
                 records.extend(recs)
                 raws.append(raw)
             if records:
@@ -207,6 +237,7 @@ class BitbucketConnector:
                 recs, raw = normalize.pull_request_records(
                     uuid, item, include_times=source_id not in exact
                 )
+                self._stats["prs"] = self._stats.get("prs", 0) + 1
                 records.extend(recs)
                 raws.append(raw)
             if records:
@@ -321,8 +352,15 @@ class BitbucketConnector:
     def _detail(self, uuid: str, repo_path: str) -> Iterator[Batch]:
         succeeded = 0
         last_error: Optional[BitbucketError] = None
-        for pending in self._pending_detail(uuid):
+        backlog = self._pending_detail(uuid)
+        self._stats["detail_pending"] = len(backlog)
+        if backlog:
+            log.info("bitbucket/%s: pr detail: %d pull request(s) to fetch, budget_left=%d",
+                     self.describe(uuid), len(backlog), self._client.budget_left)
+        for pending in backlog:
             if self._client.budget_left < self._remaining * RESERVE_PER_REPO + 4:
+                self._stats["stopped"] = (f"budget kept for {self._remaining} repositor"
+                                          f"{'y' if self._remaining == 1 else 'ies'} still to sync")
                 return
             source_id, updated = pending["source_id"], pending["updated"]
             number = source_id.split("#", 1)[1]
@@ -332,15 +370,20 @@ class BitbucketConnector:
                 commits = self._optional_items(f"{base}/commits", {"pagelen": 100, "fields": "next,values.hash"})
                 diffstat = self._optional_items(f"{base}/diffstat", {"pagelen": 100})
                 comments = self._optional_items(f"{base}/comments", COMMENT_PARAMS)
-            except (BudgetExhausted, RateLimitedError):
+            except (BudgetExhausted, RateLimitedError) as exc:
+                self._stats["stopped"] = ("request budget used up" if isinstance(exc, BudgetExhausted)
+                                          else "rate limited")
                 return
             except NotFoundError:
+                self._stats["detail_done"] = self._stats.get("detail_done", 0) + 1
                 yield Batch([normalize.prop("change_request", source_id, "detail_updated_on", updated)])
                 continue
             except AuthError:
                 raise
             except BitbucketError as exc:
                 last_error = exc  # this pull request is retried on the next sync
+                log.warning("bitbucket/%s: pr %s detail failed, retried next sync: %s",
+                            self.describe(uuid), number, exc)
                 continue
             events, summary = normalize.activity_records(source_id, activity)
             values: Dict[str, Any] = {
@@ -363,6 +406,8 @@ class BitbucketConnector:
             records.append(normalize.prop("change_request", source_id, "comments_detail_on", updated))
             raw = RawPayload(SOURCE, source_id, "pr_activity", json.dumps(activity, sort_keys=True))
             succeeded += 1
+            self._stats["detail_done"] = self._stats.get("detail_done", 0) + 1
+            log.debug("bitbucket/%s: pr %s detail fetched", self.describe(uuid), number)
             yield Batch(records, [raw], replace=[("review_comment", {"change_request_id": source_id})])
         yield from self._backfill_comments(uuid, repo_path)
         if last_error is not None and succeeded == 0:

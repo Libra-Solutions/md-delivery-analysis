@@ -13,6 +13,7 @@ import uvicorn
 
 from delivery_analysis import __version__
 from delivery_analysis.app.server import create_app
+from delivery_analysis.logs import configure_logging
 from delivery_analysis.connectors.base import Connector
 from delivery_analysis.connectors.registry import build_connectors
 from delivery_analysis.settings import (
@@ -105,7 +106,8 @@ def _serve(args: argparse.Namespace, settings: Settings, environ: Dict[str, str]
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, args=[url]).start()
     scope = "also https://" + ", https://".join(settings.public_hosts) if settings.public_hosts else "local only"
-    print(f"Serving on {url} ({scope}). Press Ctrl+C to stop.")
+    print(f"Serving on {url} ({scope}). Press Ctrl+C to stop.", flush=True)
+    configure_logging(environ)
     uvicorn.run(app, host=settings.host, port=args.port, log_level="info")
     return 0
 

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import base64
+import logging
 import random
 import time
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Set
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 BASE_URL = "https://api.bitbucket.org/2.0"
 DEFAULT_BUDGET = 900
@@ -72,6 +75,9 @@ class BitbucketClient:
         self._clock = clock
         self._deadline = clock() + patience if patience > 0 else None
         self.waited = 0.0
+        self.paused = 0.0  # back-off and near-limit pauses (`waited` counts only patient rate-limit waits)
+        self.near_limit_pauses = 0
+        self._budget_logged = False
         # Called with the seconds about to be waited, so a long run can say why it is quiet.
         self.on_wait: Optional[Callable[[float], None]] = None
 
@@ -89,6 +95,11 @@ class BitbucketClient:
         if delay < 0:
             delay = min(300.0, 15.0 * (2 ** min(attempt, 5)))
         delay = min(delay + self._jitter(), left)
+        log.warning(
+            "bitbucket: rate limited (HTTP 429), waiting %.0fs (Retry-After %s, patience left %.0f min, "
+            "requests %d/%d)", delay, retry_after if retry_after is not None else "none", left / 60,
+            self.requests_made, self.budget,
+        )
         if self.on_wait is not None:
             try:
                 self.on_wait(delay)
@@ -105,7 +116,7 @@ class BitbucketClient:
     def _url(self, path_or_url: str) -> str:
         return path_or_url if path_or_url.startswith("http") else self._base + path_or_url
 
-    def _wait(self, attempt: int, retry_after: Optional[str]) -> None:
+    def _wait(self, attempt: int, retry_after: Optional[str], reason: str = "") -> None:
         delay: float
         try:
             delay = min(float(retry_after), 120.0) if retry_after is not None else -1.0
@@ -113,6 +124,9 @@ class BitbucketClient:
             delay = -1.0
         if delay < 0:
             delay = min(60.0, 2.0 ** attempt) + self._jitter()
+        log.info("bitbucket: %s, retry %d/%d in %.0fs (Retry-After %s)", reason or "request failed", attempt,
+                 self._max_retries, delay, retry_after if retry_after is not None else "none")
+        self.paused += delay
         self._sleep(delay)
 
     def get(self, path_or_url: str, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -120,6 +134,10 @@ class BitbucketClient:
         attempt = 0
         while True:
             if self.requests_made >= self.budget:
+                if not self._budget_logged:
+                    self._budget_logged = True
+                    log.warning("bitbucket: request budget used up (%d requests); the rest continues on the next "
+                                "sync", self.budget)
                 raise BudgetExhausted(
                     "The request budget for this run is used up; the rest continues on the next sync."
                 )
@@ -130,24 +148,32 @@ class BitbucketClient:
                 if attempt >= self._max_retries:
                     raise BitbucketError(f"Could not reach Bitbucket ({exc.__class__.__name__}).") from None
                 attempt += 1
-                self._wait(attempt, None)
+                self._wait(attempt, None, f"could not reach Bitbucket ({exc.__class__.__name__})")
                 continue
             status = response.status_code
             if status == 200:
                 if response.headers.get("X-RateLimit-NearLimit", "").lower() == "true":
                     # Close to the limit: a patient run spreads its calls out instead of hitting it.
-                    self._sleep(10.0 if self._deadline is not None else 2.0)
+                    pause = 10.0 if self._deadline is not None else 2.0
+                    self.near_limit_pauses += 1
+                    (log.info if self.near_limit_pauses == 1 else log.debug)(
+                        "bitbucket: near the rate limit, pausing %.0fs between requests (pause %d)",
+                        pause, self.near_limit_pauses,
+                    )
+                    self.paused += pause
+                    self._sleep(pause)
                 return response.json()
             if status == 429 and self._patient_wait(attempt, response.headers.get("Retry-After")):
                 attempt += 1
                 continue
             if status in RETRY_STATUSES:
                 if attempt >= self._max_retries:
+                    log.warning("bitbucket: HTTP %d after %d retries; giving up on this request", status, attempt)
                     raise RateLimitedError(
                         "Bitbucket is rate limiting this token or is unavailable: rate limited, retry later."
                     )
                 attempt += 1
-                self._wait(attempt, response.headers.get("Retry-After"))
+                self._wait(attempt, response.headers.get("Retry-After"), f"HTTP {status}")
                 continue
             if status == 401:
                 raise AuthError(

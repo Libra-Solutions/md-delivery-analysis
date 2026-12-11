@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import base64
+import logging
 import random
 import time
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://keyjira.atlassian.net"
 API_PREFIX = "/rest/api/3"
@@ -93,6 +96,8 @@ class JiraClient:
                 delay = -1.0
         if delay < 0:
             delay = min(60.0, 2.0 ** attempt) * (0.7 + 0.6 * self._jitter())
+        log.info("jira: request failed or rate limited, retry %d in %.0fs (Retry-After %s)", attempt, delay,
+                 retry_after if retry_after is not None else "none")
         self._sleep(delay)
 
     @staticmethod

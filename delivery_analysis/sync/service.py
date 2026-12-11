@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
+import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Callable, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from delivery_analysis.code.build import build_code
 from delivery_analysis.connectors.base import Connector
@@ -14,6 +17,28 @@ from delivery_analysis.settings import Settings, redact, secret_values
 from delivery_analysis.sync.runner import SourceResult, run_sync, utc_now_iso
 from delivery_analysis.teams.reconcile import reconcile_all, stale_repo_keys
 from delivery_analysis.tokens.rebuild import rebuild as rebuild_tokens
+
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _step(name: str, slow: bool = False) -> Iterator[None]:
+    """Log how long one after-sync step took; its own except clause reports a failure.
+
+    A `slow` step (one that may fetch over the network) also logs its start at INFO."""
+    began = time.monotonic()
+    logger.log(logging.INFO if slow else logging.DEBUG, "after sync: %s started", name)
+    yield
+    logger.info("after sync: %s finished in %.0fs", name, time.monotonic() - began)
+
+
+def _failed(lines: List[str], text: str) -> None:
+    lines.append(text)
+    logger.warning("after sync: %s", text)
+
+
+def _code_line(text: str) -> None:
+    logger.info("after sync: code build: %s", text)
 
 
 def sync_and_reconcile(
@@ -47,42 +72,51 @@ def sync_and_reconcile(
     link_lines: List[str] = []
     if only is None or only in ("jira", "bitbucket"):
         try:
-            link_lines = link_pull_requests(conn, utc_now_iso()).lines()
+            with _step("issue links"):
+                link_lines = link_pull_requests(conn, utc_now_iso()).lines()
         except Exception as exc:
-            link_lines = ["Issue link pass failed: " + redact(str(exc) or exc.__class__.__name__, secrets)]
+            link_lines = []
+            _failed(link_lines, "Issue link pass failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
     try:
-        lines, failed_teams = reconcile_all(
-            conn,
-            utc_now_iso(),
-            stale_repo_keys(conn),
-            {only} if only else None,
-            lambda text: redact(text, secrets),
-        )
+        with _step("team update"):
+            lines, failed_teams = reconcile_all(
+                conn,
+                utc_now_iso(),
+                stale_repo_keys(conn),
+                {only} if only else None,
+                lambda text: redact(text, secrets),
+            )
     except Exception as exc:
-        lines = ["Team update failed: " + redact(str(exc) or exc.__class__.__name__, secrets)]
+        lines = []
+        _failed(lines, "Team update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
         failed_teams = 1
     if only is None or only in ("jira", "bitbucket"):
         fetch = fetch_code and bool((environ.get("BITBUCKET") or "").strip())
         try:
-            lines.extend(build_code(conn, settings, environ, fetch=fetch, log=None).lines)
+            with _step("code build", slow=True):
+                lines.extend(build_code(conn, settings, environ, fetch=fetch, log=_code_line).lines)
         except Exception as exc:  # the code build must never fail the sync
-            lines.append("Code build failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+            _failed(lines, "Code build failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
         try:
-            derive_sprints(conn)
+            with _step("sprint dates"):
+                derive_sprints(conn)
         except Exception as exc:  # sprint dates only feed a view; never fail the sync
-            lines.append("Sprint update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+            _failed(lines, "Sprint update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
         try:
-            derive_delivered(conn, delivered_statuses(environ))
+            with _step("delivered dates"):
+                derive_delivered(conn, delivered_statuses(environ))
         except Exception as exc:  # a date problem must never fail the sync
-            lines.append("Delivered date update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+            _failed(lines, "Delivered date update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
         try:
-            lines.extend(redact(line, secrets) for line in rebuild_impact(conn, utc_now_iso()).lines())
+            with _step("impact build"):
+                lines.extend(redact(line, secrets) for line in rebuild_impact(conn, utc_now_iso()).lines())
         except Exception as exc:
-            lines.append("Impact build failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+            _failed(lines, "Impact build failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
     try:
         if conn.execute("SELECT 1 FROM claude_usage_day LIMIT 1").fetchone() is not None:
-            summary = rebuild_tokens(conn, datetime.now(timezone.utc).date(), window_days=settings.window_days)
-            lines.extend(summary.lines())
+            with _step("token attribution"):
+                summary = rebuild_tokens(conn, datetime.now(timezone.utc).date(), window_days=settings.window_days)
+                lines.extend(summary.lines())
     except Exception as exc:  # attribution must never fail the sync
-        lines.append("Token attribution failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+        _failed(lines, "Token attribution failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
     return results, notice_lines + link_lines + lines, failed_teams
