@@ -3,6 +3,7 @@
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { useApi } from "@/lib/query";
 import { filterQuery, useFilters } from "@/lib/filters";
 
 type Item = { href: string; label: string };
@@ -31,6 +32,7 @@ function isActive(href: string, path: string): boolean {
 
 export function Nav() {
   const path = usePathname() ?? "/";
+  const me = useApi("/api/auth/me").data as { is_admin?: boolean } | undefined;
   const query = filterQuery(useFilters());
   const item = (it: Item) => (
     <SideNavItem
@@ -46,7 +48,7 @@ export function Nav() {
       <SideNavSection title="Analytics" isHeaderHidden>
         {MAIN_LINKS.map(item)}
       </SideNavSection>
-      <SideNavSection title="Set up">{SETUP_LINKS.map(item)}</SideNavSection>
+      <SideNavSection title="Set up">{SETUP_LINKS.map(item)}{me?.is_admin ? item({ href: "/admin/users", label: "Users" }) : null}</SideNavSection>
     </SideNav>
   );
 }

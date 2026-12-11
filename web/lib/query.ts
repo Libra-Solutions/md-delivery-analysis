@@ -65,16 +65,23 @@ export async function recheckVersion(): Promise<void> {
   dropStaleQueries(client, next);
 }
 
+/** Sign-in state and the user list change without moving the data version, so they are never cached. */
+export function isLivePath(path: string | null): boolean {
+  return path !== null && (path.startsWith("/api/auth/") || path.startsWith("/api/admin/"));
+}
+
 export function useApi(path: string | null): UseQueryResult<unknown> {
   const version = useDataVersion();
   const client = useQueryClient();
+  const live = isLivePath(path);
   return useQuery(
     {
-      queryKey: [version, path],
+      queryKey: live ? ["live", path] : [version, path],
       queryFn: () => api(path as string),
-      enabled: path !== null && version !== "",
-      staleTime: Infinity,
-      gcTime: SEVEN_DAYS,
+      enabled: path !== null && (live || version !== ""),
+      staleTime: live ? 0 : Infinity,
+      gcTime: live ? 0 : SEVEN_DAYS,
+      refetchOnMount: live ? "always" : undefined,
     },
     client,
   );

@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
 import "./globals.css";
-import { AppShell } from "@astryxdesign/core/AppShell";
 import { Theme } from "@astryxdesign/core/theme";
-import { VStack } from "@astryxdesign/core/Stack";
 import { themes, defaultThemeSlug } from "@/astryx-themes";
 import { Providers } from "@/components/Providers";
-import { Header } from "@/components/Header";
-import { Nav } from "@/components/Nav";
+import { Chrome } from "@/components/Chrome";
 import { serverApi } from "@/lib/server-api";
 
 export const metadata = { title: "Delivery Analytics" };
@@ -28,12 +25,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <Providers version={version}>
           <Theme theme={themes[defaultThemeSlug]}>
-            <AppShell sideNav={<Nav />} contentPadding={4}>
-              <VStack gap={4}>
-                <Header />
-                {children}
-              </VStack>
-            </AppShell>
+            <Chrome>{children}</Chrome>
           </Theme>
         </Providers>
       </body>
