@@ -1,0 +1,2 @@
+# Shell scripts run in Linux containers; a CRLF start.sh crashes the container on start.
+*.sh text eol=lf
