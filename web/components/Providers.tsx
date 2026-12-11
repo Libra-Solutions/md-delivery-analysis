@@ -65,7 +65,7 @@ export function Providers({ version, children }: { version: string; children: Re
         persister,
         buster: BUILD_ID,
         maxAge: SEVEN_DAYS,
-        dehydrateOptions: { shouldDehydrateQuery: (q) => q.queryKey[0] !== VERSION_KEY && q.state.status === "success" },
+        dehydrateOptions: { shouldDehydrateQuery: (q) => q.queryKey[0] !== VERSION_KEY && q.queryKey[0] !== "live" && q.state.status === "success" },
       }}
       onSuccess={() => dropStaleQueries(client, client.getQueryData<string>([VERSION_KEY]) ?? version)}
     >

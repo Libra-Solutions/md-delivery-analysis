@@ -9,6 +9,7 @@
 #   WEB_DIR    folder holding the Next standalone server.js
 #              (default: /app/web-server in the image, else web/.next/standalone)
 #   DA_CMD     command that runs the CLI (default: delivery-analysis)
+#   INTERNAL_API_TOKEN  secret shared by the two processes (default: random per start)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +31,10 @@ fi
 if [ ! -d "$WEB_DIR/public" ] && [ -d "$ROOT/web/public" ]; then
   cp -r "$ROOT/web/public" "$WEB_DIR/public"
 fi
+
+# Shared secret that lets the Next server's own renders read from FastAPI when login is required
+# (see README, Hosting). New for every start; the Next /api proxy drops any copy a browser sends.
+export INTERNAL_API_TOKEN="${INTERNAL_API_TOKEN:-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')}"
 
 BIND_HOST=127.0.0.1 $DA_CMD serve --no-browser --port "$API_PORT" --origin-port "$PORT" &
 API_PID=$!

@@ -23,7 +23,10 @@ function store(): Store {
 }
 
 async function upstream(path: string): Promise<CachedResponse> {
-  const res = await fetch(apiOrigin() + path, { cache: "no-store" });
+  // Renders and the read cache are not tied to one person: they prove they come from this server with the token
+  // start.sh shares with FastAPI. The /api route and proxy.ts check the person before anything reaches them.
+  const token = process.env.INTERNAL_API_TOKEN;
+  const res = await fetch(apiOrigin() + path, { cache: "no-store", headers: token ? { "x-internal-token": token } : {} });
   const headers: Record<string, string> = {};
   for (const name of KEPT_HEADERS) {
     const value = res.headers?.get?.(name);

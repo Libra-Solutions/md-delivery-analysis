@@ -1,0 +1,195 @@
+"""People allowed to sign in to the web app (the allowlist), their passwords and sessions.
+
+Passwords are hashed with scrypt and a random salt. Session cookies are random tokens; only their SHA-256 is
+stored, so a copy of the database cannot be used to sign in. Never log a password or a token.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+MIN_PASSWORD_LENGTH = 12
+SESSION_DAYS = 7
+_N, _R, _P = 2 ** 14, 8, 1
+# Hashed once so a sign-in for an unknown email costs the same time as one for a known email.
+_DUMMY_HASH: Optional[str] = None
+
+
+def normalise_email(email: str) -> str:
+    value = (email or "").strip().lower()
+    if "@" not in value or value.startswith("@") or value.endswith("@") or any(c.isspace() for c in value):
+        raise ValueError("Enter a valid email address.")
+    return value
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_N, r=_R, p=_P, dklen=32)
+    return f"scrypt${_N}${_R}${_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, n, r, p, salt_hex, digest_hex = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        digest = hashlib.scrypt(
+            password.encode("utf-8"), salt=bytes.fromhex(salt_hex), n=int(n), r=int(r), p=int(p), dklen=32,
+        )
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+def check_new_password(password: str) -> None:
+    if len(password or "") < MIN_PASSWORD_LENGTH:
+        raise ValueError(f"Use at least {MIN_PASSWORD_LENGTH} characters.")
+
+
+def one_time_password() -> str:
+    return secrets.token_urlsafe(12)  # 16 characters
+
+
+def _now(now: Optional[datetime] = None) -> datetime:
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_user(conn: sqlite3.Connection, email: str) -> Optional[Dict[str, Any]]:
+    row = conn.execute("SELECT * FROM app_user WHERE email = ?", ((email or "").strip().lower(),)).fetchone()
+    return dict(row) if row else None
+
+
+def list_users(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT email, is_admin, must_change_password, created_at, last_login_at FROM app_user ORDER BY email"
+    ).fetchall()
+    return [
+        {**dict(r), "is_admin": bool(r["is_admin"]), "must_change_password": bool(r["must_change_password"])}
+        for r in rows
+    ]
+
+
+def add_user(conn: sqlite3.Connection, email: str, *, is_admin: bool = False, now: Optional[datetime] = None) -> str:
+    """Add a person with a random one-time password and return that password (show it once)."""
+    email = normalise_email(email)
+    if get_user(conn, email):
+        raise ValueError(f"{email} is already allowed.")
+    password = one_time_password()
+    conn.execute(
+        "INSERT INTO app_user (email, password_hash, is_admin, must_change_password, created_at) VALUES (?, ?, ?, 1, ?)",
+        (email, hash_password(password), 1 if is_admin else 0, _iso(_now(now))),
+    )
+    return password
+
+
+def reset_password(conn: sqlite3.Connection, email: str) -> str:
+    """Give a person a new one-time password, end their sessions, and return the password."""
+    user = get_user(conn, email)
+    if not user:
+        raise LookupError("No such user.")
+    password = one_time_password()
+    conn.execute("BEGIN")
+    try:
+        conn.execute(
+            "UPDATE app_user SET password_hash = ?, must_change_password = 1 WHERE email = ?",
+            (hash_password(password), user["email"]),
+        )
+        conn.execute("DELETE FROM app_session WHERE email = ?", (user["email"],))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return password
+
+
+def remove_user(conn: sqlite3.Connection, email: str) -> bool:
+    email = (email or "").strip().lower()
+    conn.execute("BEGIN")
+    try:
+        conn.execute("DELETE FROM app_session WHERE email = ?", (email,))
+        removed = conn.execute("DELETE FROM app_user WHERE email = ?", (email,)).rowcount > 0
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return removed
+
+
+def authenticate(conn: sqlite3.Connection, email: str, password: str) -> Optional[Dict[str, Any]]:
+    """Return the user when the email is allowed and the password matches, else None."""
+    global _DUMMY_HASH
+    user = get_user(conn, email)
+    if not user:
+        if _DUMMY_HASH is None:
+            _DUMMY_HASH = hash_password(secrets.token_urlsafe(12))
+        verify_password(password or "", _DUMMY_HASH)
+        return None
+    return user if verify_password(password or "", user["password_hash"]) else None
+
+
+def change_password(
+    conn: sqlite3.Connection, email: str, current: str, new: str, *, keep_token: Optional[str] = None,
+) -> None:
+    """Change a password after checking the current one; end every other session of that person."""
+    user = authenticate(conn, email, current)
+    if not user:
+        raise PermissionError("The current password is wrong.")
+    check_new_password(new)
+    if new == current:
+        raise ValueError("Choose a password different from the current one.")
+    keep = _token_hash(keep_token) if keep_token else ""
+    conn.execute("BEGIN")
+    try:
+        conn.execute(
+            "UPDATE app_user SET password_hash = ?, must_change_password = 0 WHERE email = ?",
+            (hash_password(new), user["email"]),
+        )
+        conn.execute("DELETE FROM app_session WHERE email = ? AND token_hash != ?", (user["email"], keep))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def create_session(conn: sqlite3.Connection, email: str, *, now: Optional[datetime] = None) -> str:
+    """Start a session and return its cookie value."""
+    start = _now(now)
+    token = secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM app_session WHERE expires_at <= ?", (_iso(start),))
+    conn.execute(
+        "INSERT INTO app_session (token_hash, email, created_at, expires_at) VALUES (?, ?, ?, ?)",
+        (_token_hash(token), email, _iso(start), _iso(start + timedelta(days=SESSION_DAYS))),
+    )
+    conn.execute("UPDATE app_user SET last_login_at = ? WHERE email = ?", (_iso(start), email))
+    return token
+
+
+def session_user(conn: sqlite3.Connection, token: str, *, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+    """The signed-in user for a cookie value, or None when it is unknown or expired."""
+    if not token:
+        return None
+    row = conn.execute(
+        "SELECT u.email, u.is_admin, u.must_change_password FROM app_session s "
+        "JOIN app_user u ON u.email = s.email WHERE s.token_hash = ? AND s.expires_at > ?",
+        (_token_hash(token), _iso(_now(now))),
+    ).fetchone()
+    if not row:
+        return None
+    return {"email": row["email"], "is_admin": bool(row["is_admin"]), "must_change_password": bool(row["must_change_password"])}
+
+
+def end_session(conn: sqlite3.Connection, token: str) -> None:
+    if token:
+        conn.execute("DELETE FROM app_session WHERE token_hash = ?", (_token_hash(token),))

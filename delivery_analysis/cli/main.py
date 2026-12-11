@@ -34,6 +34,7 @@ from delivery_analysis.cli import cohort as cohort_cli
 from delivery_analysis.cli import projects as projects_cli
 from delivery_analysis.cli import repos as repos_cli
 from delivery_analysis.cli import teams as teams_cli
+from delivery_analysis.cli import users as users_cli
 from delivery_analysis.cli import tokens as tokens_cli
 from delivery_analysis.sync.lock import CLI_WAIT_SECONDS, SyncBusy, sync_lock
 from delivery_analysis.sync.service import sync_and_reconcile
@@ -61,7 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  projects  Choose which Jira projects are synced\n"
             "  code      Clone repositories and build code-weighted impact\n"
             "  cohort    Set each direct report's level and Day 0\n"
-            "  backfill  Re-read Jira and Bitbucket further back (default 450 days)\n\n"
+            "  backfill  Re-read Jira and Bitbucket further back (default 450 days)\n"
+            "  users     Manage who may sign in to the web app\n\n"
             "GitHub report commands (need GitHub CLI `gh` authenticated with read access):\n"
             "  analyze   Fetch data from GitHub and write TSV reports\n"
             "  export    Convert TSV reports to Excel\n"
@@ -92,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     code_cli.register(commands)
     cohort_cli.register(commands)
     backfill_cli.register(commands)
+    users_cli.register(commands)
     return parser
 
 
@@ -218,6 +221,8 @@ def main(
     settings = Settings.from_env(env)
     if args.command == "teams":
         return teams_cli.run(args, settings)
+    if args.command == "users":
+        return users_cli.run(args, settings)
     if args.command == "repos":
         return repos_cli.run(args, settings, env, transport=transport)
     if args.command == "projects":

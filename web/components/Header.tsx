@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { recheckVersion, useApi, useWrite } from "@/lib/query";
 import { currentText, useSyncWatch, type RefreshState } from "@/lib/sync";
 import { useFilters, useSetParam, windowOptions } from "@/lib/filters";
+import { clearBrowserCache } from "@/lib/session";
 import { ago } from "@/lib/format";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -13,6 +14,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
+import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 
 type Source = { connector: string; failed?: boolean; age_minutes: number | null; last_run: string | null; error?: string | null };
@@ -23,6 +25,7 @@ type SourcesData = {
   refresh_after_minutes: number;
   refresh: RefreshState;
 };
+type Me = { signed_in?: boolean; email?: string | null };
 type Team = { team_id: string; name: string };
 
 const RANK = { fresh: 0, stale: 1, failed: 2 } as const;
@@ -34,6 +37,7 @@ export function Header() {
   const write = useWrite();
   const teams = useApi("/api/teams");
   const sources = useApi("/api/sources");
+  const me = (useApi("/api/auth/me").data as Me | undefined) ?? {};
   const { running, current } = useSyncWatch("/api/sources");
   const [toast, setToast] = useState<string | null>(null);
   const posted = useRef(false);
@@ -50,6 +54,16 @@ export function Header() {
     } catch (e) {
       setToast("Refresh failed: " + (e instanceof Error ? e.message : String(e)));
     }
+  };
+
+  const signOut = async () => {
+    try {
+      await write("/api/auth/logout", "POST");
+    } catch {
+      // Signing out locally still helps; the server session ends on expiry.
+    }
+    await clearBrowserCache();
+    window.location.assign("/login");
   };
 
   useEffect(() => {
@@ -88,6 +102,12 @@ export function Header() {
           </>
         )}
         <Button label="Refresh" onClick={() => void refresh({})} />
+        {me.signed_in && me.email && (
+          <>
+            <Text type="supporting">Signed in as {me.email}</Text>
+            <Button label="Sign out" variant="secondary" onClick={() => void signOut()} />
+          </>
+        )}
       </HStack>
       <HStack gap={1} wrap="wrap" aria-live="polite">
         {(data?.configured ?? []).map((name) => {

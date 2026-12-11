@@ -120,3 +120,10 @@ describe("Header", () => {
     expect(await screen.findByText("Refresh failed: nope")).toBeInTheDocument();
   });
 });
+
+describe("Header sign out", () => {
+  it("hidden_when_not_signed_in", () => {
+    render(<Header />);
+    expect(screen.queryByText("Sign out")).toBeNull();
+  });
+});

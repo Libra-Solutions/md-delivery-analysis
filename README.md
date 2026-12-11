@@ -190,7 +190,14 @@ More in [docs/](docs/README.md) and [AGENTS.md](AGENTS.md).
 
 ## Hosting (container / Azure App Service)
 
-The app has no login of its own. Put it behind your identity provider (for example App Service Authentication with Entra ID) and a private network before giving it a hostname.
+The hosted app asks everyone to sign in with an email and password, and only people on its allowlist can use it. Login is on whenever `PUBLIC_HOSTS` is set; on a laptop (no `PUBLIC_HOSTS`) the app stays open on localhost as before.
+
+- **First administrator.** Open the container console (in Azure, SSH from the App Service blade) and run `delivery-analysis users add you@company.com --admin`. It prints a one-time password; sign in with it and choose your own (at least 12 characters).
+- **Everyone else.** The administrator adds people on the **Users** page (`/admin/users`). Each new person gets a one-time password, shown once, to pass on; they choose their own at first sign-in. **Reset** gives a new one-time password and signs the person out; **Remove** takes them off the list and signs them out at once. Emails are compared case-insensitively.
+- Anyone else sees "Wrong email or password, or this email is not authorised". A signed-in person who is not the administrator sees a "Not authorised" page on `/admin/*`, and every `/api/*` call is refused by FastAPI itself (401 signed out, 403 not allowed), not only hidden in the pages.
+- From the console: `delivery-analysis users list`, `users reset EMAIL`, `users remove EMAIL`.
+- Sessions last 7 days and are stored in the database (only a hash of the cookie). Five wrong passwords for one email lock it for 15 minutes.
+- App Service Authentication (Easy Auth) is not needed for this login; if it stays on, people sign in twice.
 
 `Dockerfile` builds the web app: `podman build -t delivery-analytics .`, then `podman run -p 8000:8000 -v da-data:/home/data delivery-analytics`. The container runs two processes under `scripts/start.sh`: the Next server on port 8000 (pages, and a rewrite of `/api/*`) and FastAPI on `127.0.0.1:8001` (API only). If either stops, the script stops the other and exits non-zero, so the host restarts the container. The database is kept in `/home/data`. Set these app settings:
 
@@ -200,9 +207,12 @@ The app has no login of its own. Put it behind your identity provider (for examp
 | `WEBSITES_PORT` | `8000` |
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true`, so the database survives restarts |
 | `ATLASSIAN`, `ATLASSIAN_EMAIL`, `JIRA_BASE_URL`, `BITBUCKET`, `BITBUCKET_WORKSPACE`, `ANTHROPIC`, `ANTHROPIC_ADMIN` | As in `.env.example`, ideally Key Vault references |
+| `LOGIN_REQUIRED` | Optional. `1` forces the sign-in on (also on a laptop), `0` turns it off. Default: on when `PUBLIC_HOSTS` is set |
 | `LOG_LEVEL` | Optional. `INFO` (default) logs each refresh, each repository or project synced with its counts, Bitbucket budget use and rate-limit waits; `DEBUG` adds per-batch detail. Credential values are replaced with `***` |
 
 `delivery-analysis serve` writes sync progress to stdout, so it appears in the container console log (in Azure, `AppServiceConsoleLogs` in Log Analytics). A quiet stretch during a sync is explained by a `still syncing` line every minute, a `rate limited ... waiting` line, or a `stopped early` reason on the repository's summary line.
+
+`scripts/start.sh` creates a random `INTERNAL_API_TOKEN` at each start and gives it to both processes: the Next server's own page renders use it to read from FastAPI, and the Next `/api` proxy drops any copy a browser sends. You do not need to set it.
 
 Teams and the AI uplift cohort need no command line on the host. After the first sync, each selected Bitbucket repository gets a team discovered from its commits. To bring over the teams, identity links and cohort you built on a laptop, run `uv run delivery-analysis teams export teams.json` there (or use **Download teams file** on the laptop's Teams page), then open the hosted app's **Setup > Teams** page and choose the file in the **Teams file** picker. The image has no PyYAML, so upload JSON. The cohort can also be edited on that page.
 
