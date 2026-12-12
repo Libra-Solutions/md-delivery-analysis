@@ -44,11 +44,13 @@ function VersionWatcher({ client }: { client: ReturnType<typeof makeQueryClient>
 }
 
 export function Providers({ version, children }: { version: string; children: ReactNode }) {
-  const [client] = useState(() => {
-    const c = makeQueryClient();
-    setQueryClient(c);
-    return c;
-  });
+  const [client] = useState(makeQueryClient);
+  // Register in an effect, not in the initializer: under StrictMode the initializer runs twice and React keeps only
+  // one result, so registering there could point recheckVersion/loadFresh at a client the page never reads.
+  useEffect(() => {
+    setQueryClient(client);
+    return () => setQueryClient(null);
+  }, [client]);
   const [persister] = useState(createPersister);
 
   const inner = (

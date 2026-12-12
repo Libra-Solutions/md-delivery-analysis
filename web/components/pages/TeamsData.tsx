@@ -12,6 +12,7 @@ import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useApi, useWrite } from "@/lib/query";
+import { useOptimisticHide } from "@/lib/optimistic";
 
 export const EXPORT_PATH = "/api/teams/export";
 
@@ -58,7 +59,7 @@ export function TeamsFile() {
     <VStack gap={2}>
       <Heading level={3}>Teams file</Heading>
       <Note>
-        Download teams, people links and the AI uplift cohort as a file; upload a file exported from another copy of the
+        Download teams, people links and the AI cohort as a file; upload a file exported from another copy of the
         app (or from &quot;teams export teams.json&quot; on the CLI) to create or update them here. Existing teams and members
         are kept.
       </Note>
@@ -90,6 +91,8 @@ export function Cohort() {
   const people = useApi("/api/people");
   const write = useWrite();
   const data = cohort.data as CohortData | undefined;
+  const { hidden, removeWith } = useOptimisticHide();
+  const members = (data?.members ?? []).filter((m) => !hidden.has(m.person_id));
   const everyone = (people.data as { people: Person[] } | undefined)?.people ?? [];
   const levels = data?.levels?.length ? data.levels : ["Mid", "Senior"];
   const [who, setWho] = useState<string | undefined>(undefined);
@@ -116,7 +119,7 @@ export function Cohort() {
   async function remove(m: CohortMember) {
     if (!window.confirm(`Take ${m.name} out of the cohort?`)) return;
     try {
-      await write("/api/cohort/" + encodeURIComponent(m.person_id), "DELETE");
+      await removeWith(m.person_id, () => write("/api/cohort/" + encodeURIComponent(m.person_id), "DELETE"));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -154,16 +157,16 @@ export function Cohort() {
 
   return (
     <VStack gap={2}>
-      <Heading level={3}>AI uplift cohort</Heading>
-      <Note>People tracked on the AI uplift and AI year screens, with their level and the day they started using AI (Day 0).</Note>
+      <Heading level={3}>AI cohort</Heading>
+      <Note>People tracked on the AI Teams and AI growth screens, with their level and the day they started using AI (Day 0).</Note>
       {cohort.error ? (
         <Failure error={cohort.error} />
       ) : data ? (
         <Table
-          data={data.members}
+          data={members}
           columns={columns}
           idKey="person_id"
-          emptyState={<Note>Nobody is in the cohort yet, so the AI uplift and AI year screens are empty.</Note>}
+          emptyState={<Note>Nobody is in the cohort yet, so the AI Teams and AI growth screens are empty.</Note>}
         />
       ) : null}
       <HStack gap={2} align="end" wrap="wrap">

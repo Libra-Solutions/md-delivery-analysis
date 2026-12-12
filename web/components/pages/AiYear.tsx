@@ -184,7 +184,7 @@ export function AiYear() {
 
   return (
     <VStack as="main" gap={3}>
-      <Heading level={2}>AI year</Heading>
+      <Heading level={2}>AI Growth</Heading>
       <Text color="secondary">Each direct report&apos;s last twelve months, split at their first Claude use, against the expectations at their level.</Text>
       <HStack gap={3} align="end" wrap="wrap">
         <Selector label="Person" options={options} value={id || undefined} onChange={(v) => setParam("id", v ?? "")} />

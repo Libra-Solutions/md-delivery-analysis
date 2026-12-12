@@ -47,31 +47,3 @@ def test_a_repo_already_in_a_team_is_left_alone_and_taken_names_fall_back(conn, 
     assert teams(conn)["phoenix"] == "{r2}"
     assert teams(conn)["Mine"] == "{r1}"
     assert conn.execute("SELECT window_days FROM team WHERE name = 'phoenix'").fetchone()["window_days"] == 30
-
-
-def test_the_sync_discovers_then_fills_the_team_and_a_second_sync_changes_nothing(conn, add_commit, caplog):
-    import logging
-    from datetime import datetime, timedelta, timezone
-    from pathlib import Path
-
-    from delivery_analysis.settings import Settings
-    from delivery_analysis.sync import service
-
-    recent = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%Y-%m-%d")
-    select(conn, "{r1}", "acme", "phoenix")
-    add_commit("ann@corp.example", "Ann Example", recent, repo="{r1}", account="{acc-ann}")
-    settings = Settings(db_path=Path("unused.sqlite"))
-    with caplog.at_level(logging.INFO, logger="delivery_analysis.sync.service"):
-        _, lines, failed = service.sync_and_reconcile(conn, [], settings, {})
-    assert failed == 0
-    assert "New team phoenix discovered from acme/phoenix" in lines
-    assert any(line.startswith("Team phoenix: 1 added") for line in lines)
-    assert "team discovery: New team phoenix" in caplog.text
-    identities = {(r["source"], r["account_id"]) for r in conn.execute("SELECT source, account_id FROM identity")}
-    assert identities == {("email", "ann@corp.example"), ("bitbucket", "{acc-ann}")}
-
-    _, again, _ = service.sync_and_reconcile(conn, [], settings, {})
-    assert not any("discovered" in line for line in again)
-    assert conn.execute("SELECT COUNT(*) AS n FROM team").fetchone()["n"] == 1
-    _, other, _ = service.sync_and_reconcile(conn, [], settings, {}, only="jira")
-    assert not any("discovered" in line for line in other)

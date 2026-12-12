@@ -2,7 +2,8 @@
 
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { TopNav, TopNavHeading, TopNavItem } from "@astryxdesign/core/TopNav";
 import { filterQuery, useFilters } from "@/lib/filters";
 
 type Item = { href: string; label: string };
@@ -10,11 +11,10 @@ type Item = { href: string; label: string };
 export const MAIN_LINKS: Item[] = [
   { href: "/", label: "Dashboard" },
   { href: "/people", label: "People" },
-  { href: "/uplift", label: "AI uplift" },
-  { href: "/ai-year", label: "AI year" },
+  { href: "/uplift", label: "AI Teams" },
+  { href: "/ai-year", label: "AI Growth" },
   { href: "/rankings", label: "Rankings" },
   { href: "/qa", label: "QA" },
-  { href: "/ask", label: "Ask" },
 ];
 
 export const SETUP_LINKS: Item[] = [
@@ -29,24 +29,34 @@ function isActive(href: string, path: string): boolean {
   return path === href;
 }
 
+function useLinkTarget(): { path: string; query: string } {
+  return { path: usePathname() ?? "/", query: filterQuery(useFilters()) };
+}
+
+/** Side nav: the analytics pages. */
 export function Nav() {
-  const path = usePathname() ?? "/";
-  const query = filterQuery(useFilters());
-  const item = (it: Item) => (
-    <SideNavItem
-      key={it.href}
-      as={NextLink}
-      label={it.label}
-      href={`${it.href}${query}`}
-      isSelected={isActive(it.href, path)}
-    />
-  );
+  const { path, query } = useLinkTarget();
   return (
-    <SideNav header={<SideNavHeading heading="Delivery Analytics" />}>
+    <SideNav>
       <SideNavSection title="Analytics" isHeaderHidden>
-        {MAIN_LINKS.map(item)}
+        {MAIN_LINKS.map((it) => (
+          <SideNavItem key={it.href} as={NextLink} label={it.label} href={`${it.href}${query}`} isSelected={isActive(it.href, path)} />
+        ))}
       </SideNavSection>
-      <SideNavSection title="Set up">{SETUP_LINKS.map(item)}</SideNavSection>
     </SideNav>
+  );
+}
+
+/** Top bar: the app name and the setup pages. */
+export function TopBar() {
+  const { path, query } = useLinkTarget();
+  return (
+    <TopNav
+      label="Setup"
+      heading={<TopNavHeading heading="Delivery Analytics" />}
+      endContent={SETUP_LINKS.map((it) => (
+        <TopNavItem key={it.href} as={NextLink} label={it.label} href={`${it.href}${query}`} isSelected={isActive(it.href, path)} />
+      ))}
+    />
   );
 }

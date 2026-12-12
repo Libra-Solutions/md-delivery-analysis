@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import {
   VersionContext,
   dropStaleQueries,
+  loadFresh,
   makeQueryClient,
   setQueryClient,
   useApi,
@@ -111,5 +112,48 @@ describe("query hooks", () => {
       out = await result.current("/api/teams", "POST", {});
     });
     expect(out).toEqual({ ok: true });
+  });
+
+  it("load_fresh_fills_the_cache_for_the_new_version_after_a_write", async () => {
+    const client = makeQueryClient();
+    const wrapper = wrapperFor(client);
+    const { result } = renderHook(() => useWrite(), { wrapper });
+    serverVersion = "v2";
+    await act(async () => {
+      await result.current("/api/teams", "POST", {});
+      await loadFresh("/api/teams");
+    });
+    expect(client.getQueryData(["v2", "/api/teams"])).toEqual({ path: "/api/teams", version: "v2" });
+  });
+
+  it("after_a_version_change_the_same_path_keeps_showing_its_data_until_the_new_data_arrives", async () => {
+    const client = makeQueryClient();
+    const wrapper = wrapperFor(client);
+    const { result } = renderHook(() => useApi("/api/teams"), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual({ path: "/api/teams", version: "v1" }));
+    let release: () => void = () => undefined;
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/api/version") return { version: "v2" };
+      await new Promise<void>((r) => (release = r));
+      return { path, version: "v2" };
+    });
+    const { recheckVersion } = await import("@/lib/query");
+    await act(async () => {
+      await recheckVersion();
+    });
+    expect(result.current.data).toEqual({ path: "/api/teams", version: "v1" });
+    await waitFor(() => expect(dataCalls()).toHaveLength(2));
+    await act(async () => release());
+    await waitFor(() => expect(result.current.data).toEqual({ path: "/api/teams", version: "v2" }));
+  });
+
+  it("a_different_path_does_not_show_the_previous_paths_data", async () => {
+    const client = makeQueryClient();
+    const wrapper = wrapperFor(client);
+    const { result, rerender } = renderHook(({ p }) => useApi(p), { wrapper, initialProps: { p: "/api/teams/a" } });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    apiMock.mockImplementation(() => new Promise(() => undefined));
+    rerender({ p: "/api/teams/b" });
+    expect(result.current.data).toBeUndefined();
   });
 });

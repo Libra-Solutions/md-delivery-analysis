@@ -41,14 +41,27 @@ def test_unmapped_accounts_include_reviewers_and_count_their_activity(conn):
     ]
 
 
-def test_a_display_name_hint_comes_from_stored_raw_activity(conn):
+def test_a_bitbucket_hint_comes_from_the_commit_email_and_ignores_raw_payloads(conn):
+    from metrics_seed import commit
+
     seed(conn)
+    assert pp.unmapped_accounts(conn)[0]["name_hint"] is None  # no commit, so no email to derive from
     conn.execute(
         "INSERT INTO raw_payload (source, source_id, kind, json, fetched_at) VALUES (?, ?, ?, ?, ?)",
         ("bitbucket", f"{REPO}#2", "pr_activity",
          '[{"comment": {"user": {"account_id": "acc-zed", "display_name": "Zed Reviewer"}}}]', NOW),
     )
-    assert pp.unmapped_accounts(conn)[0]["name_hint"] == "Zed Reviewer"
+    assert pp.unmapped_accounts(conn)[0]["name_hint"] is None
+    commit(conn, "z1", "acc-zed", "zed.committer42@corp.example", "2026-09-07T12:00:00Z")
+    assert pp.unmapped_accounts(conn)[0]["name_hint"] == "Zed Committer"
+
+
+def test_a_name_comes_from_the_email_local_part():
+    assert pp.name_from_email("new.person@corp.example") == "New Person"
+    assert pp.name_from_email("jsmith42@x.io") == "Jsmith"
+    assert pp.name_from_email("a_b-c+d@x.io") == "A B C D"
+    assert pp.name_from_email("12345@x.io") is None
+    assert pp.name_from_email("") is None and pp.name_from_email(None) is None
 
 
 def test_map_identity_to_a_new_person_and_into_the_team(conn):
@@ -84,25 +97,19 @@ def test_set_member_status_is_manual_and_validated(conn):
         pp.set_member_status(conn, "t1", "nobody", "active", NOW)
 
 
-def test_the_name_hint_skips_payloads_without_a_name_and_falls_back_to_the_commit_author(conn):
+def test_remove_member_deletes_the_roster_and_comparison_rows(conn):
     seed(conn)
-    conn.execute(
-        "INSERT INTO raw_payload (source, source_id, kind, json, fetched_at) VALUES (?, ?, ?, ?, ?)",
-        ("bitbucket", f"{REPO}#1", "pull_request", '{"participants": [{"user": {"account_id": "acc-zed"}}]}', NOW),
-    )
-    assert pp.unmapped_accounts(conn)[0]["name_hint"] is None
-    conn.execute(
-        "INSERT INTO raw_payload (source, source_id, kind, json, fetched_at) VALUES (?, ?, ?, ?, ?)",
-        ("bitbucket", f"{REPO}:z1", "commit",
-         '{"author": {"raw": "Zed Committer <zed@corp.example>", "user": {"account_id": "acc-zed"}}}', NOW),
-    )
-    assert pp.unmapped_accounts(conn)[0]["name_hint"] == "Zed Committer"
-    conn.execute(
-        "INSERT INTO raw_payload (source, source_id, kind, json, fetched_at) VALUES (?, ?, ?, ?, ?)",
-        ("bitbucket", f"{REPO}#2", "pr_activity",
-         '[{"comment": {"user": {"account_id": "acc-zed", "display_name": "Zed Reviewer"}}}]', NOW),
-    )
-    assert pp.unmapped_accounts(conn)[0]["name_hint"] == "Zed Reviewer"
+    conn.execute("INSERT INTO comparison_member (team_id, person_id) VALUES ('t1', 'p-ann')")
+    conn.execute("INSERT INTO comparison_member (team_id, person_id) VALUES ('t1', 'p-bob')")
+    pp.remove_member(conn, "t1", "p-ann")
+    assert conn.execute("SELECT 1 FROM team_member WHERE person_id = 'p-ann'").fetchone() is None
+    assert [r["person_id"] for r in conn.execute("SELECT person_id FROM comparison_member")] == ["p-bob"]
+    assert conn.execute("SELECT 1 FROM team_member WHERE person_id = 'p-bob'").fetchone() is not None
+    assert conn.execute("SELECT 1 FROM person WHERE person_id = 'p-ann'").fetchone() is not None
+    with pytest.raises(LookupError):
+        pp.remove_member(conn, "t1", "p-ann")
+    with pytest.raises(LookupError):
+        pp.remove_member(conn, "nope", "p-bob")
 
 
 def _email_only_commits(conn, email, count=2):
@@ -120,7 +127,7 @@ def test_an_email_only_commit_author_is_unmapped_with_its_activity(conn):
     seed(conn)
     _email_only_commits(conn, "New.Person@Corp.Example")
     assert _email_rows(conn) == [
-        {"source": "email", "account": "new.person@corp.example", "activity": 2, "name_hint": None}
+        {"source": "email", "account": "new.person@corp.example", "activity": 2, "name_hint": "New Person"}
     ]
 
 
@@ -129,14 +136,14 @@ def test_an_email_only_author_with_a_person_is_not_unmapped(conn):
     assert _email_rows(conn) == []
 
 
-def test_an_email_hint_comes_from_a_commit_raw_payload(conn):
+def test_an_email_hint_comes_from_the_email_not_a_commit_raw_payload(conn):
     seed(conn)
     _email_only_commits(conn, "New.Person@Corp.Example")
     conn.execute(
         "INSERT INTO raw_payload (source, source_id, kind, json, fetched_at) VALUES (?, ?, ?, ?, ?)",
         ("bitbucket", f"{REPO}:e0", "commit", '{"author": {"raw": "Newt Person <New.Person@Corp.Example>"}}', NOW),
     )
-    assert _email_rows(conn)[0]["name_hint"] == "Newt Person"
+    assert _email_rows(conn)[0]["name_hint"] == "New Person"
 
 
 def test_mapping_an_email_stores_lower_case_and_the_commits_metric_resolves_it(conn):

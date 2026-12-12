@@ -65,6 +65,14 @@ export async function recheckVersion(): Promise<void> {
   dropStaleQueries(client, next);
 }
 
+/** Fetch `path` into the cache under the current data version (after a write, before navigating to what it created). */
+export async function loadFresh(path: string): Promise<void> {
+  const client = activeClient;
+  const version = client?.getQueryData<string>([VERSION_KEY]);
+  if (!client || !version) return;
+  await client.fetchQuery({ queryKey: [version, path], queryFn: () => api(path), staleTime: Infinity });
+}
+
 export function useApi(path: string | null): UseQueryResult<unknown> {
   const version = useDataVersion();
   const client = useQueryClient();
@@ -75,6 +83,9 @@ export function useApi(path: string | null): UseQueryResult<unknown> {
       enabled: path !== null && version !== "",
       staleTime: Infinity,
       gcTime: SEVEN_DAYS,
+      // After a write the version changes; keep showing this path's data until the new version's arrives,
+      // so a write refreshes in place instead of blanking the page. Another path never borrows it.
+      placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === path ? previous : undefined),
     },
     client,
   );

@@ -7,7 +7,9 @@ from typing import Callable, Collection, Dict, Iterable, List, Optional, Sequenc
 
 from delivery_analysis.identity.merge import MergedPerson, merge_identities
 from delivery_analysis.store.sync_state import list_sync_states
-from delivery_analysis.teams.discover import discover_people, unknown_repos, window_start
+from delivery_analysis.teams.discover import (
+    discover_people, discover_unmapped_committers, unknown_repos, window_start,
+)
 
 Repo = Tuple[str, str]  # (source, repository_id)
 
@@ -307,6 +309,94 @@ def reconcile_team(
         conn.execute("ROLLBACK")
         raise
     return result
+
+
+def delete_team(conn: sqlite3.Connection, team_id: str) -> str:
+    """Remove a team with its repositories, roster and comparison group; people and identities stay."""
+    row = conn.execute("SELECT name FROM team WHERE team_id = ?", (team_id,)).fetchone()
+    if row is None:
+        raise LookupError(f"No team with id {team_id!r}.")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table in ("comparison_member", "team_member", "team_repo", "team"):
+            conn.execute(f"DELETE FROM {table} WHERE team_id = ?", (team_id,))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return row["name"]
+
+
+@dataclass
+class AutoMapResult:
+    created: int = 0  # new people
+    linked: int = 0  # existing people that gained an email or account
+    emails: int = 0  # emails that were unmapped and now have a person
+    accounts: int = 0  # accounts that were unmapped and now have a person
+
+    @property
+    def changed(self) -> bool:
+        return bool(self.created or self.linked or self.emails or self.accounts)
+
+    def summary(self) -> str:
+        return (
+            f"People: {self.created} new, {self.linked} matched; "
+            f"{self.accounts} account(s) mapped."
+        )
+
+
+def _is_mapped(conn: sqlite3.Connection, source: str, account_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM identity WHERE source = ? AND account_id = ? AND person_id IS NOT NULL",
+        (source, account_id),
+    ).fetchone() is not None
+
+
+def auto_map_committers(conn: sqlite3.Connection, make_id: Callable[[], str] = new_id) -> AutoMapResult:
+    """Give every committer email and account that has no person one, matched through the commit emails.
+
+    Uses the same grouping as team discovery: an identity someone already owns keeps its person, a manual
+    mapping is never moved, and bots are created excluded. Nobody is added to a team."""
+    result = AutoMapResult()
+    activities = discover_unmapped_committers(conn)
+    if not activities:
+        return result
+    people, _duplicates = merge_identities(activities, _pinned_owners(conn))
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for person in people:
+            existed = bool(_known_person_ids(conn, person))
+            person_id = _resolve_person(conn, person, make_id)
+            for email in person.emails:
+                if not _is_mapped(conn, "email", email):
+                    result.emails += 1
+                _upsert_identity(conn, "email", email, person_id)
+            for source, account_id in person.account_ids:
+                if not _is_mapped(conn, source, account_id):
+                    result.accounts += 1
+                _upsert_identity(conn, source, account_id, person_id)
+            if existed:
+                result.linked += 1
+            else:
+                result.created += 1
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return result
+
+
+def _known_person_ids(conn: sqlite3.Connection, person: MergedPerson) -> Set[str]:
+    keys = [("email", email) for email in person.emails] + list(person.account_ids)
+    found: Set[str] = set()
+    for source, account_id in keys:
+        row = conn.execute(
+            "SELECT person_id FROM identity WHERE source = ? AND account_id = ? AND person_id IS NOT NULL",
+            (source, account_id),
+        ).fetchone()
+        if row:
+            found.add(row["person_id"])
+    return found
 
 
 def reconcile_all(

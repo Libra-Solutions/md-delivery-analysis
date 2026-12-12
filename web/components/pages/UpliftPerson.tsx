@@ -163,7 +163,7 @@ export function UpliftPerson() {
   return (
     <VStack as="main" gap={3}>
       <Link as={NextLink} href={"/uplift" + filterQuery(filters, { compare })}>Back to the cohort</Link>
-      <Heading level={2}>{d?.person.name ?? "AI uplift"}</Heading>
+      <Heading level={2}>{d?.person.name ?? "AI Teams"}</Heading>
       <ComparePicker info={d?.compare} />
       {body}
     </VStack>

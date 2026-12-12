@@ -202,3 +202,31 @@ def test_person_series_defaults_and_no_team(tmp_path):
 def test_person_series_validates_its_parameters(tmp_path, path, params, status):
     client, *_ = make(tmp_path)
     assert client.get(path, params=params).status_code == status
+
+
+def test_deleting_a_team_removes_it_and_an_unknown_team_is_404(tmp_path):
+    client, *_ = make(tmp_path)
+    body = client.delete("/api/teams/t1").json()
+    assert body == {"deleted": "t1", "name": "Core"}
+    assert [t["team_id"] for t in client.get("/api/teams").json()["teams"]] == []
+    assert client.delete("/api/teams/t1").status_code == 404
+
+
+def test_team_membership_lists_every_visible_person_with_their_teams(tmp_path):
+    client, path, *_ = make(tmp_path)
+    conn = db.connect(path)
+    conn.execute("INSERT INTO team (team_id, name, window_days, created_at) VALUES ('t2', 'Alpha', 90, '2026-10-01')")
+    conn.execute("INSERT INTO team_member (team_id, person_id, status, first_seen, last_commit, pinned, manual) "
+                 "VALUES ('t2', 'p-ann', 'active', '2026-10-01', NULL, 0, 1)")
+    conn.execute("INSERT INTO person (person_id, display_name, excluded, manual) VALUES ('p-eve', 'Eve Free', 0, 1)")
+    conn.commit()
+    conn.close()
+    people = client.get("/api/teams/membership").json()["people"]
+    by_name = {p["name"]: [t["name"] for t in p["teams"]] for p in people}
+    assert by_name == {
+        "Ann Example": ["Alpha", "Core"],
+        "Bob Builder": ["Core"],
+        "Cy Inactive": ["Core"],
+        "Eve Free": [],
+    }  # Dee is a hidden (excluded) person; legacy excluded roster rows never count
+    assert [p["name"] for p in people] == sorted(by_name)

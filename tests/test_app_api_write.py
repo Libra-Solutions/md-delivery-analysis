@@ -6,14 +6,16 @@ from delivery_analysis.store import db, sync_state
 UUID_NEW = "{33333333-3333-3333-3333-333333333333}"
 
 
-def test_create_team_from_a_selected_repo_slug_and_reconcile(tmp_path):
+def test_create_team_from_a_selected_repo_slug_without_adding_anyone(tmp_path):
     client, *_ = make(tmp_path)
     response = client.post("/api/teams", json={"name": "Platform", "repos": ["bitbucket:core-repo"]})
     assert response.status_code == 200
     body = response.json()
-    assert body["team_id"] and "added" in body["summary"]
+    assert body["team_id"]
+    assert body["summary"] == "Team Platform created. Add people to it below."
     team = client.get(f"/api/teams/{body['team_id']}").json()
     assert team["repos"][0]["repository_id"] == REPO
+    assert team["members"] == []
     assert client.post("/api/teams", json={"name": "Platform", "repos": ["bitbucket:core-repo"]}).status_code == 400
     assert client.post("/api/teams", json={"name": "Empty", "repos": []}).status_code == 400
 
@@ -29,6 +31,24 @@ def test_member_status_edits_are_manual_and_validated(tmp_path):
     assert (row["status"], row["manual"]) == ("excluded", 1)
     assert client.post("/api/teams/t1/members/p-ann", json={"status": "inactive"}).status_code == 400
     assert client.post("/api/teams/nope/members/p-ann", json={"status": "active"}).status_code == 404
+
+
+def test_removing_a_member_deletes_the_row_and_the_comparison_row(tmp_path):
+    client, path, *_ = make(tmp_path)
+    conn = db.connect(path)
+    conn.execute("INSERT INTO comparison_member (team_id, person_id) VALUES ('t1', 'p-ann')")
+    conn.close()
+    response = client.delete("/api/teams/t1/members/p-ann")
+    assert response.status_code == 200
+    assert response.json() == {"team_id": "t1", "person_id": "p-ann", "removed": True}
+    conn = db.connect(path)
+    for table in ("team_member", "comparison_member"):
+        assert conn.execute(f"SELECT 1 FROM {table} WHERE team_id = 't1' AND person_id = 'p-ann'").fetchone() is None
+    assert conn.execute("SELECT 1 FROM person WHERE person_id = 'p-ann'").fetchone() is not None
+    conn.close()
+    assert "p-ann" not in [m["person_id"] for m in client.get("/api/teams/t1").json()["members"]]
+    assert client.delete("/api/teams/t1/members/p-ann").status_code == 404
+    assert client.delete("/api/teams/nope/members/p-bob").status_code == 404
 
 
 def test_mapping_an_unmapped_reviewer_into_the_team_puts_them_in_review_rankings(tmp_path):

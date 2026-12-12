@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
+import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from delivery_analysis.connectors.bitbucket.normalize import parse_author_raw
 from delivery_analysis.store.db import remembered
 from delivery_analysis.teams.reconcile import new_id
 
@@ -122,77 +121,48 @@ LIMIT ?
 """
 
 
-def _find_display_name(data: Any, account: str) -> Optional[str]:
-    if isinstance(data, dict):
-        if data.get("account_id") == account and data.get("display_name"):
-            return str(data["display_name"])
-        values = data.values()
-    elif isinstance(data, list):
-        values = data
-    else:
-        return None
-    for value in values:
-        found = _find_display_name(value, account)
-        if found:
-            return found
-    return None
+def name_from_email(email: Optional[str]) -> Optional[str]:
+    """A display name from an email's local part: "new.person@x.io" gives "New Person"."""
+    local = (email or "").split("@", 1)[0]
+    words = []
+    for part in re.split(r"[._+-]+", local):
+        part = part.rstrip("0123456789")
+        if part:
+            words.append(part.capitalize())
+    return " ".join(words) or None
 
 
-def _commit_author_name(data: Any, account: str) -> Optional[str]:
-    author = data.get("author") if isinstance(data, dict) else None
-    if not isinstance(author, dict) or (author.get("user") or {}).get("account_id") != account:
-        return None
-    name, _ = parse_author_raw(author.get("raw"))
-    return name or None
-
-
-def _email_author_name(conn: sqlite3.Connection, email: str) -> Optional[str]:
-    """The name in the author line of a stored commit whose author email is this one."""
-    for row in conn.execute(
-        "SELECT json FROM raw_payload WHERE kind = 'commit' AND lower(json) LIKE ? LIMIT 20",
-        (f"%{email.lower()}%",),
-    ).fetchall():
-        try:
-            data = json.loads(row["json"])
-        except ValueError:
-            continue
-        author = data.get("author") if isinstance(data, dict) else None
-        if not isinstance(author, dict):
-            continue
-        name, found = parse_author_raw(author.get("raw"))
-        if found == email.lower() and name:
-            return name
-    return None
-
-
-def _name_hint(conn: sqlite3.Connection, source: str, account: str) -> Optional[str]:
-    """A display name from stored activity (best), else the name in a commit's author line."""
-    if source == "email":
-        return _email_author_name(conn, account)
-    pattern = f'%"{account}"%'
-    for kind, finder in (("pr_activity", _find_display_name), ("commit", _commit_author_name)):
+def _commit_emails(conn: sqlite3.Connection, accounts_by_source: Dict[str, List[str]]) -> Dict[Tuple[str, str], str]:
+    """One commit author email per (source, account), from one query per source for all its accounts."""
+    found: Dict[Tuple[str, str], str] = {}
+    for source, accounts in accounts_by_source.items():
+        marks = ", ".join("?" for _ in accounts)
         for row in conn.execute(
-            "SELECT json FROM raw_payload WHERE source = ? AND kind = ? AND json LIKE ? LIMIT 5",
-            (source, kind, pattern),
-        ).fetchall():
-            try:
-                found = finder(json.loads(row["json"]), account)
-            except ValueError:
-                continue
-            if found:
-                return found
-    return None
+            f"SELECT author_account, MIN(author_email) AS email FROM vcs_commit "
+            f"WHERE source = ? AND author_account IN ({marks}) AND author_email != '' "
+            f"GROUP BY author_account",
+            [source, *accounts],
+        ):
+            found[(source, row["author_account"])] = row["email"]
+    return found
 
 
 def unmapped_accounts(conn: sqlite3.Connection, limit: int = 200) -> List[Dict[str, Any]]:
-    """Accounts with activity and no person, most active first, with a display-name hint."""
+    """Accounts with activity and no person, most active first, with a display-name hint from an email."""
+    rows = conn.execute(_UNMAPPED_SQL, (limit,)).fetchall()
+    to_look_up: Dict[str, List[str]] = {}
+    for row in rows:
+        if row["source"] != "email":
+            to_look_up.setdefault(row["source"], []).append(row["account"])
+    emails = _commit_emails(conn, to_look_up)
     out = []
-    for row in conn.execute(_UNMAPPED_SQL, (limit,)).fetchall():
+    for row in rows:
+        email = row["account"] if row["source"] == "email" else emails.get((row["source"], row["account"]))
         item: Dict[str, Any] = {
             "source": row["source"],
             "account": row["account"],
             "activity": row["activity"],
-            "name_hint": _name_hint(conn, row["source"], row["account"]),
+            "name_hint": name_from_email(email),
         }
         if row["cost"]:
             item["cost_usd"] = round(row["cost"], 2)  # Claude spend of the account; activity stays a count
@@ -214,6 +184,24 @@ def set_member_status(conn: sqlite3.Connection, team_id: str, person_id: str, st
         "ON CONFLICT(team_id, person_id) DO UPDATE SET status = excluded.status, manual = 1",
         (team_id, person_id, status, now[:10]),
     )
+
+
+def remove_member(conn: sqlite3.Connection, team_id: str, person_id: str) -> None:
+    """Take a person off a team for good: the roster row and any comparison-group row for the pair."""
+    if conn.execute("SELECT 1 FROM team WHERE team_id = ?", (team_id,)).fetchone() is None:
+        raise LookupError(f"No team with id {team_id!r}.")
+    if conn.execute(
+        "SELECT 1 FROM team_member WHERE team_id = ? AND person_id = ?", (team_id, person_id)
+    ).fetchone() is None:
+        raise LookupError(f"Person {person_id!r} is not on team {team_id!r}.")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for table in ("comparison_member", "team_member"):
+            conn.execute(f"DELETE FROM {table} WHERE team_id = ? AND person_id = ?", (team_id, person_id))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def map_identity(

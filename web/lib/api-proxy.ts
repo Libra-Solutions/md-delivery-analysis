@@ -1,7 +1,7 @@
 // Proxy for browser calls to /api/* (app/api/[...path]/route.ts). Reads go through the Node cache (keyed by data
 // version, one upstream call per version and path); live status reads and all writes go straight to FastAPI.
 import type { NextRequest } from "next/server";
-import { apiOrigin, cachedGet } from "@/lib/server-api";
+import { apiOrigin, cachedGet, forgetVersion } from "@/lib/server-api";
 
 /** Reads that report live progress, so they must never be served from the cache. */
 const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/projects", "/api/health"]);
@@ -32,7 +32,12 @@ async function pass(req: NextRequest, target: string): Promise<Response> {
 export async function handleApi(req: NextRequest): Promise<Response> {
   const { pathname, search } = req.nextUrl;
   const target = pathname + search;
-  if (!isCacheable(req.method, pathname)) return pass(req, target);
+  if (!isCacheable(req.method, pathname)) {
+    const res = await pass(req, target);
+    // The browser may now know a newer data version than the proxy's cached one; never serve reads under the old one.
+    if ((req.method !== "GET" && req.method !== "HEAD") || pathname === "/api/version") forgetVersion();
+    return res;
+  }
   try {
     const hit = await cachedGet(target);
     return new Response(hit.body, { status: hit.status, headers: hit.headers });

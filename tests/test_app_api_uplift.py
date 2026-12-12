@@ -241,24 +241,14 @@ def test_real_layer_compare_people_changes_the_median(tmp_path):
     assert chosen != everyone
 
 
-def test_compare_options_lists_the_four_kinds(tmp_path, fakes):
+def test_compare_options_offer_everyone_and_the_teams_only(tmp_path, fakes):
     _needs_fakes()
-    from delivery_analysis.store import comparison, db
-
     client, path, *_ = make(tmp_path)
     options = client.get("/api/uplift/compare-options").json()["options"]
     assert options == [
         {"value": "everyone", "label": "Everyone", "size": 3},
         {"value": "team:t1", "label": "Core", "size": 2},
-        {"value": "group:t1", "label": "Core comparison group", "size": 2},
-        {"value": "cohort", "label": "My direct reports", "size": 1},
-        {"value": "people:", "label": "Custom people…", "size": None},
     ]
-    conn = db.connect(path)
-    comparison.set_group(conn, "t1", ["p-ann"])
-    conn.close()
-    again = client.get("/api/uplift/compare-options").json()["options"]
-    assert {o["value"]: o["size"] for o in again}["group:t1"] == 1
 
 
 def test_facts_scale_window_points_to_30_days():

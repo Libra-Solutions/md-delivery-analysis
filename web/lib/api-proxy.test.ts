@@ -53,4 +53,33 @@ describe("api proxy", () => {
     expect(res.status).toBe(200);
     expect(calls[0]).toEqual({ url: "http://127.0.0.1:8001/api/teams", method: "POST", origin: "http://localhost:8000" });
   });
+
+  describe("version freshness after writes", () => {
+    const setup = () => {
+      let version = "v1";
+      let teams = ["a"];
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET", origin: null });
+        if (init?.method === "POST") { version = "v2"; teams = ["a", "b"]; }
+        const body = url.endsWith("/api/version") ? { version } : { teams };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      }));
+    };
+
+    it("read_after_a_write_sees_the_new_data_within_the_version_ttl", async () => {
+      setup();
+      expect((await (await handleApi(req("/api/teams"))).json()).teams).toEqual(["a"]);
+      await handleApi(req("/api/teams", { method: "POST", body: "{}" }));
+      expect((await (await handleApi(req("/api/teams"))).json()).teams).toEqual(["a", "b"]);
+    });
+
+    it("version_pass_through_makes_the_next_read_recheck_the_version", async () => {
+      setup();
+      await handleApi(req("/api/teams"));
+      const before = upstream("/api/version");
+      await handleApi(req("/api/version"));
+      await handleApi(req("/api/teams"));
+      expect(upstream("/api/version")).toBe(before + 2);
+    });
+  });
 });
