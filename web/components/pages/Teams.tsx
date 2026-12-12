@@ -30,6 +30,8 @@ type TeamDetail = {
 };
 type Unmapped = { source: string; account: string; name_hint?: string | null; activity: number };
 type Person = { person_id: string; name: string };
+type DupPerson = { person_id: string; name: string; emails: string[]; accounts: string[]; teams: string[]; cohort: boolean };
+type DupGroup = { name: string; people: DupPerson[] };
 type Membership = { person_id: string; name: string; teams: { team_id: string; name: string }[] };
 
 function Note({ children }: { children: React.ReactNode }) {
@@ -241,6 +243,94 @@ function UnmappedRow({ u, team, teams, removeWith }: {
   );
 }
 
+/** The person a merge keeps by default: on a team or in the cohort first, then the one with more linked accounts. */
+function bestKeep(people: DupPerson[]): string {
+  const score = (p: DupPerson) => (p.teams.length ? 4 : 0) + (p.cohort ? 2 : 0) + (p.emails.length + p.accounts.length) / 100;
+  return [...people].sort((a, b) => score(b) - score(a))[0].person_id;
+}
+
+function DuplicateGroup({ group, removeWith }: {
+  group: DupGroup; removeWith: (id: string, action: () => Promise<unknown>) => Promise<void>;
+}) {
+  const write = useWrite();
+  const [keep, setKeep] = useState<string>(() => bestKeep(group.people));
+  const label = (p: DupPerson) => [...p.emails, ...p.accounts].join(", ") || "no linked accounts";
+
+  async function merge() {
+    const others = group.people.filter((p) => p.person_id !== keep).map((p) => p.person_id);
+    try {
+      await removeWith(group.people.map((p) => p.person_id).join("+"), () =>
+        write("/api/people/merge", "POST", { keep, merge: others }),
+      );
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  return (
+    <HStack gap={3} align="end" wrap="wrap">
+      <VStack>
+        <Text weight="semibold">{group.name}</Text>
+        {group.people.map((p) => (
+          <Text key={p.person_id} type="supporting">
+            {label(p) + (p.teams.length ? " · teams: " + p.teams.join(", ") : "") + (p.cohort ? " · in cohort" : "")}
+          </Text>
+        ))}
+      </VStack>
+      <Selector
+        label="Keep" width={260} value={keep} onChange={(v) => v && setKeep(v)}
+        options={group.people.map((p) => ({ value: p.person_id, label: label(p) }))}
+      />
+      <Button label="Merge" variant="primary" onClick={merge} />
+    </HStack>
+  );
+}
+
+/** People who share a name (one person, two email domains) and a by-hand merge for any two people. */
+function MergePeople() {
+  const duplicates = useApi("/api/people/duplicates");
+  const everyone = useApi("/api/people");
+  const write = useWrite();
+  const { hidden, removeWith } = useOptimisticHide();
+  const [from, setFrom] = useState<string | null>(null);
+  const [into, setInto] = useState<string | null>(null);
+  const groups = ((duplicates.data as { groups: DupGroup[] } | undefined)?.groups ?? []).filter(
+    (g) => !hidden.has(g.people.map((p) => p.person_id).join("+")),
+  );
+  const people = (everyone.data as { people: Person[] } | undefined)?.people ?? [];
+  const options = people.map((p) => ({ value: p.person_id, label: p.name }));
+
+  async function mergeByHand() {
+    if (!from || !into || from === into) return;
+    try {
+      await write("/api/people/merge", "POST", { keep: into, merge: [from] });
+      setFrom(null);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>Duplicate people</Heading>
+      <Note>One person who commits from two email domains shows up twice. Merging keeps one person with every email, account, team place and cohort entry; later syncs keep them together.</Note>
+      {duplicates.error ? <Failure error={duplicates.error} /> : null}
+      {groups.length ? (
+        groups.map((g) => <DuplicateGroup key={g.people.map((p) => p.person_id).join("+")} group={g} removeWith={removeWith} />)
+      ) : duplicates.data ? (
+        <Note>No two people share a name.</Note>
+      ) : null}
+      <HStack gap={2} align="end" wrap="wrap">
+        <Selector label="Merge this person" placeholder="Choose a person" width={240} value={from ?? undefined}
+          onChange={(v) => setFrom(v ?? null)} options={options.filter((o) => o.value !== into)} />
+        <Selector label="Into" placeholder="Choose who to keep" width={240} value={into ?? undefined}
+          onChange={(v) => setInto(v ?? null)} options={options.filter((o) => o.value !== from)} />
+        <Button label="Merge people" onClick={mergeByHand} isDisabled={!from || !into} />
+      </HStack>
+    </VStack>
+  );
+}
+
 function WhoIsWhere() {
   const membership = useApi("/api/teams/membership");
   const people = (membership.data as { people: Membership[] } | undefined)?.people;
@@ -284,6 +374,7 @@ export function TeamsView() {
         <Note>Pick a team in the header to see and edit its members.</Note>
       )}
       <WhoIsWhere />
+      <MergePeople />
       <VStack gap={2}>
         <Heading level={3}>Unmapped accounts</Heading>
         <Note>Every committer is matched to a person automatically after each sync, but syncs never change a team. These are the accounts left (for example reviewers without commits); their activity is counted in an &quot;Unmapped&quot; row until you add them to a team.</Note>

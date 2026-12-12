@@ -188,3 +188,19 @@ def test_a_recently_failed_source_does_not_restart_a_sync_but_an_old_failure_doe
     conn.close()
     assert client.post("/api/refresh", json={"only_stale": True}).json()["started"] is True
     worker.wait()
+
+
+def test_duplicates_and_merge_endpoints(tmp_path):
+    client, path, *_ = make(tmp_path)
+    conn = db.connect(path)
+    conn.execute("INSERT INTO person (person_id, display_name, excluded, manual) VALUES ('p-ann2', 'Ann Example', 0, 0)")
+    conn.execute("INSERT INTO identity (source, account_id, person_id, manual) VALUES ('email', 'ann@other.example', 'p-ann2', 0)")
+    conn.commit()
+    conn.close()
+    groups = client.get("/api/people/duplicates").json()["groups"]
+    assert [[p["person_id"] for p in g["people"]] for g in groups] == [["p-ann", "p-ann2"]]
+    body = client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["p-ann2"]}).json()
+    assert body == {"kept": "p-ann", "merged": 1}
+    assert client.get("/api/people/duplicates").json()["groups"] == []
+    assert client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["gone"]}).status_code == 404
+    assert client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["p-ann"]}).status_code == 400

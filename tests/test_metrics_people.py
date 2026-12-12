@@ -173,3 +173,64 @@ def test_an_unmapped_claude_actor_carries_its_cost(conn):
     ghost = next(r for r in pp.unmapped_accounts(conn) if r["account"] == "ghost@corp.example")
     assert ghost["cost_usd"] == 3.25 and ghost["activity"] == 2
     assert "cost_usd" not in next(r for r in pp.unmapped_accounts(conn) if r["account"] == "acc-zed")
+
+
+def _second_ann(conn):
+    """A second "Ann Example" from another email domain, on another team and in the cohort, with overlapping
+    token and credit rows."""
+    conn.execute("INSERT INTO person (person_id, display_name, excluded, manual) VALUES ('p-ann2', ' ann  example', 0, 0)")
+    conn.execute("INSERT INTO identity (source, account_id, person_id, manual) VALUES ('email', 'ann@other.example', 'p-ann2', 0)")
+    conn.execute("INSERT INTO team (team_id, name, window_days, created_at) VALUES ('t2', 'Two', 90, '2026-10-01')")
+    for team in ("t1", "t2"):
+        conn.execute("INSERT INTO team_member (team_id, person_id, status, first_seen, last_commit, pinned, manual) "
+                     "VALUES (?, 'p-ann2', 'active', '2026-10-01', NULL, 0, 1)", (team,))
+    conn.execute("INSERT INTO comparison_member (team_id, person_id) VALUES ('t2', 'p-ann2')")
+    conn.execute("INSERT INTO cohort_member (person_id, level, day0) VALUES ('p-ann2', 'Mid', '2026-08-01')")
+    for pid, cost, tokens in (("p-ann", 1.5, 100), ("p-ann2", 2.0, 50)):
+        conn.execute("INSERT INTO token_usage (person_id, day, model, purpose, cost_usd, total_tokens, source, "
+                     "purpose_method, purpose_confidence) VALUES (?, '2026-09-01', 'm', 'ask', ?, ?, 'api', 'rule', 'high')",
+                     (pid, cost, tokens))
+        conn.execute("INSERT INTO ticket_credit (work_item_source, work_item_id, person_id, share, evidence, method) "
+                     "VALUES ('jira', 'MD-1', ?, 0.25, 1, 'pr')", (pid,))
+    conn.execute("INSERT INTO possible_duplicate (person_a, person_b, reason, status) VALUES ('p-ann', 'p-ann2', 'name', 'open')")
+    conn.commit()
+
+
+def test_duplicate_people_groups_visible_people_by_normalised_name(conn):
+    seed(conn)
+    _second_ann(conn)
+    groups = pp.duplicate_people(conn)
+    assert [[p["person_id"] for p in g["people"]] for g in groups] == [["p-ann", "p-ann2"]]
+    ann2 = groups[0]["people"][1]
+    assert ann2["emails"] == ["ann@other.example"] and ann2["teams"] == ["Core", "Two"] and ann2["cohort"] is True
+
+
+def test_merge_people_moves_everything_onto_the_kept_person_and_removes_the_other(conn):
+    seed(conn)
+    _second_ann(conn)
+    pp.merge_people(conn, "p-ann", ["p-ann2"])
+    one = lambda sql: conn.execute(sql).fetchall()  # noqa: E731
+    assert one("SELECT 1 FROM person WHERE person_id = 'p-ann2'") == []
+    ids = {(r["account_id"], r["manual"]) for r in one("SELECT account_id, manual FROM identity WHERE person_id = 'p-ann'")}
+    assert ("ann@other.example", 1) in ids and ("ann@corp.example", 1) in ids  # pinned so a sync never splits them
+    assert sorted(r["team_id"] for r in one("SELECT team_id FROM team_member WHERE person_id = 'p-ann'")) == ["t1", "t2"]
+    assert one("SELECT team_id FROM comparison_member WHERE person_id = 'p-ann'")[0]["team_id"] == "t2"
+    assert one("SELECT level FROM cohort_member WHERE person_id = 'p-ann'")[0]["level"] == "Mid"
+    usage = one("SELECT cost_usd, total_tokens FROM token_usage WHERE person_id = 'p-ann'")
+    assert [(u["cost_usd"], u["total_tokens"]) for u in usage] == [(3.5, 150)]
+    assert one("SELECT share FROM ticket_credit WHERE person_id = 'p-ann'")[0]["share"] == 0.5
+    assert one("SELECT 1 FROM possible_duplicate") == []
+    for table, col in (("identity", "person_id"), ("team_member", "person_id"), ("token_usage", "person_id"),
+                       ("ticket_credit", "person_id"), ("cohort_member", "person_id"), ("comparison_member", "person_id")):
+        assert one(f"SELECT 1 FROM {table} WHERE {col} = 'p-ann2'") == []
+    assert pp.duplicate_people(conn) == []
+
+
+def test_merge_people_rejects_unknown_or_self_merges(conn):
+    seed(conn)
+    with pytest.raises(LookupError):
+        pp.merge_people(conn, "nope", ["p-bob"])
+    with pytest.raises(LookupError):
+        pp.merge_people(conn, "p-ann", ["nope"])
+    with pytest.raises(ValueError):
+        pp.merge_people(conn, "p-ann", ["p-ann"])

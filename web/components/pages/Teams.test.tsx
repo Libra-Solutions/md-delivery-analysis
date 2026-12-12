@@ -30,6 +30,15 @@ const fixtures: Record<string, unknown> = {
       { person_id: "p5", name: "Eve", teams: [] },
     ],
   },
+  "/api/people/duplicates": {
+    groups: [{
+      name: "Mike Smith",
+      people: [
+        { person_id: "m1", name: "Mike Smith", emails: ["mike@a.io"], accounts: [], teams: [], cohort: false },
+        { person_id: "m2", name: "Mike Smith", emails: ["mike@b.io"], accounts: ["bitbucket:acc9"], teams: ["Core <b>"], cohort: true },
+      ],
+    }],
+  },
   "/api/identities/unmapped": {
     unmapped: [{ source: "bitbucket", account: "acc1", name_hint: "Zed", activity: 5 }],
     people: [{ person_id: "p1", name: "Ann" }],
@@ -205,5 +214,27 @@ describe("Teams", () => {
     await waitFor(() => expect(screen.getAllByText("Delete")).toHaveLength(1));
     confirm.mockRestore();
     alert.mockRestore();
+  });
+
+  it("duplicates_merge_into_the_person_on_a_team_by_default", async () => {
+    render(<TeamsView />);
+    expect(screen.getByRole("heading", { name: "Duplicate people" })).toBeInTheDocument();
+    expect(screen.getAllByText(/mike@a\.io/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/mike@b\.io/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/people/merge", "POST", { keep: "m2", merge: ["m1"] }));
+  });
+
+  it("any_two_people_can_be_merged_by_hand", async () => {
+    render(<TeamsView />);
+    const merge = screen.getByRole("button", { name: "Merge people" });
+    fireEvent.click(merge);
+    expect(write).not.toHaveBeenCalledWith("/api/people/merge", expect.anything(), expect.anything());
+    fireEvent.click(screen.getByRole("combobox", { name: /Merge this person/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Eve" }));
+    fireEvent.click(screen.getByRole("combobox", { name: /Into/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Ann" }));
+    fireEvent.click(merge);
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/people/merge", "POST", { keep: "p1", merge: ["p5"] }));
   });
 });

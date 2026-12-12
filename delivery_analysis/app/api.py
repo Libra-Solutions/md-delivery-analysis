@@ -24,7 +24,8 @@ from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
-    People, map_identity, remove_member, set_member_status, team_scope, unmapped_accounts,
+    People, duplicate_people, map_identity, merge_people, remove_member, set_member_status, team_scope,
+    unmapped_accounts,
 )
 from delivery_analysis.metrics.person import person_detail
 from delivery_analysis.metrics.qa import qa_dashboard
@@ -67,6 +68,11 @@ class IdentityIn(BaseModel):
     person_id: Optional[str] = None
     new_name: Optional[str] = None
     team_id: Optional[str] = None
+
+
+class MergeIn(BaseModel):
+    keep: str
+    merge: List[str]
 
 
 class RepoIn(BaseModel):
@@ -370,6 +376,22 @@ def build_router(ctx: AppContext) -> APIRouter:
                 rows = [{"person_id": person, "name": people.name(person), "status": status}
                         for person, status in scope.members.items()]
             return {"people": sorted(rows, key=lambda row: row["name"].lower())}
+
+    @router.get("/people/duplicates")
+    def people_duplicates() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"groups": duplicate_people(conn)}
+
+    @router.post("/people/merge")
+    def people_merge(body: MergeIn) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                merged = merge_people(conn, body.keep, body.merge)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+        return {"kept": body.keep, "merged": merged}
 
     @router.get("/people/{person_id}")
     def person(

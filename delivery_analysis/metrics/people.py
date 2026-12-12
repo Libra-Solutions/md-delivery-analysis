@@ -245,3 +245,88 @@ def map_identity(
         conn.execute("ROLLBACK")
         raise
     return person_id
+
+
+def _name_key(name: Optional[str]) -> str:
+    return " ".join((name or "").lower().split())
+
+
+def duplicate_people(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    """Visible people who share a name (case and spacing ignored), grouped, with what tells them apart.
+
+    The usual cause is one person committing from two email domains: matching goes by email and account, so
+    each address got its own person."""
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for row in conn.execute("SELECT person_id, display_name FROM person WHERE excluded = 0 ORDER BY person_id"):
+        groups.setdefault(_name_key(row["display_name"]), []).append(
+            {"person_id": row["person_id"], "name": row["display_name"]}
+        )
+    out = []
+    for key, people in sorted(groups.items()):
+        if not key or len(people) < 2:
+            continue
+        for person in people:
+            pid = person["person_id"]
+            ids = conn.execute(
+                "SELECT source, account_id FROM identity WHERE person_id = ? ORDER BY source, account_id", (pid,)
+            ).fetchall()
+            person["emails"] = [r["account_id"] for r in ids if r["source"] == "email"]
+            person["accounts"] = [f"{r['source']}:{r['account_id']}" for r in ids if r["source"] != "email"]
+            person["teams"] = [r["name"] for r in conn.execute(
+                "SELECT t.name FROM team_member m JOIN team t ON t.team_id = m.team_id "
+                "WHERE m.person_id = ? AND m.status != 'excluded' ORDER BY t.name COLLATE NOCASE", (pid,))]
+            person["cohort"] = conn.execute(
+                "SELECT 1 FROM cohort_member WHERE person_id = ?", (pid,)).fetchone() is not None
+        out.append({"name": people[0]["name"], "people": people})
+    return out
+
+
+# Per-person rows keyed by person: on a clash the kept person's row absorbs the merged one (amounts are added).
+_SUMMED = {
+    "token_usage": (("day", "model", "purpose", "source"), ("cost_usd", "total_tokens")),
+    "token_attribution": (("day", "work_item_source", "work_item_id"), ("cost_usd", "weight")),
+    "ticket_credit": (("work_item_source", "work_item_id"), ("share",)),
+}
+
+
+def merge_people(conn: sqlite3.Connection, keep: str, merge: List[str]) -> int:
+    """Fold each person in `merge` into `keep`: identities (pinned, so a sync never splits them again), team and
+    comparison-group places, the cohort entry, token and credit rows; then delete the merged people.
+
+    Returns how many people were merged."""
+    others = [pid for pid in dict.fromkeys(merge)]
+    if keep in others:
+        raise ValueError("A person cannot be merged into themselves.")
+    for pid in [keep, *others]:
+        if conn.execute("SELECT 1 FROM person WHERE person_id = ?", (pid,)).fetchone() is None:
+            raise LookupError(f"No person with id {pid!r}.")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for pid in others:
+            args = {"keep": keep, "gone": pid}
+            conn.execute("UPDATE identity SET person_id = :keep, manual = 1 WHERE person_id = :gone", args)
+            for table in ("team_member", "comparison_member"):
+                conn.execute(f"UPDATE OR IGNORE {table} SET person_id = :keep WHERE person_id = :gone", args)
+                conn.execute(f"DELETE FROM {table} WHERE person_id = :gone", args)
+            conn.execute("UPDATE OR IGNORE cohort_member SET person_id = :keep WHERE person_id = :gone", args)
+            conn.execute("DELETE FROM cohort_member WHERE person_id = :gone", args)
+            for table, (key, amounts) in _SUMMED.items():
+                match = " AND ".join(f"k.{c} = g.{c}" for c in key)
+                for col in amounts:
+                    conn.execute(
+                        f"UPDATE {table} AS k SET {col} = COALESCE(k.{col}, 0) + COALESCE("
+                        f"(SELECT g.{col} FROM {table} g WHERE g.person_id = :gone AND {match}), 0) "
+                        f"WHERE k.person_id = :keep AND EXISTS (SELECT 1 FROM {table} g WHERE g.person_id = :gone AND {match})",
+                        args,
+                    )
+                conn.execute(f"UPDATE OR IGNORE {table} SET person_id = :keep WHERE person_id = :gone", args)
+                conn.execute(f"DELETE FROM {table} WHERE person_id = :gone", args)
+            conn.execute("DELETE FROM possible_duplicate WHERE person_a = :gone OR person_b = :gone", args)
+            conn.execute("DELETE FROM person WHERE person_id = :gone", args)
+        conn.execute("UPDATE identity SET manual = 1 WHERE person_id = ?", (keep,))
+        conn.execute("UPDATE person SET manual = 1 WHERE person_id = ?", (keep,))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return len(others)
