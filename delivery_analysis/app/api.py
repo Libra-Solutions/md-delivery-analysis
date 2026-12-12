@@ -274,7 +274,9 @@ def build_router(ctx: AppContext) -> APIRouter:
     def sources() -> Dict[str, Any]:
         configured = [connector.name for connector in build_connectors(ctx.settings, ctx.environ, ctx.transport)]
         with _db(ctx) as conn:
-            labels = {row["repository_id"]: f"{row['workspace']}/{row['slug']}" for row in list_selected(conn)}
+            selected_repos = list_selected(conn)
+            projects = project_selection.list_projects(conn)
+            labels = {row["repository_id"]: f"{row['workspace']}/{row['slug']}" for row in selected_repos}
             rows = [{
                 "connector": state["connector"],
                 "scope": state["scope"],
@@ -295,6 +297,18 @@ def build_router(ctx: AppContext) -> APIRouter:
                     "label": labels.get(current["scope"], current["scope"]), "status": "never",
                     "last_run": None, "error": None, "failed": False, "age_minutes": None,
                     "syncing": True, "queued": False,
+                })
+                known.add((current["connector"], current["scope"]))
+        # Newly selected repositories and Jira projects that have never synced: show them at once, not after
+        # their first turn.
+        selected = [(row["source"], row["repository_id"]) for row in selected_repos] + [
+            (row["source"], row["project_key"]) for row in projects]
+        for connector, scope in selected:
+            if connector in configured and (connector, scope) not in known:
+                rows.append({
+                    "connector": connector, "scope": scope, "label": labels.get(scope, scope), "status": "never",
+                    "last_run": None, "error": None, "failed": False, "age_minutes": None,
+                    **_activity(ctx, connector, scope),
                 })
         return {
             "sources": rows,

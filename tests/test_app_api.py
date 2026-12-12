@@ -230,3 +230,17 @@ def test_team_membership_lists_every_visible_person_with_their_teams(tmp_path):
         "Eve Free": [],
     }  # Dee is a hidden (excluded) person; legacy excluded roster rows never count
     assert [p["name"] for p in people] == sorted(by_name)
+
+
+def test_a_newly_selected_project_or_repo_shows_before_its_first_sync(tmp_path):
+    from delivery_analysis.store import project_selection
+
+    client, path, *_ = make(tmp_path, environ={"BITBUCKET": TOKEN, "ATLASSIAN": "a", "ATLASSIAN_EMAIL": "me@corp.example"})
+    conn = db.connect(path)
+    project_selection.add_project(conn, "jira", "C3", "10886", "C3 Scrum", None, NOW)
+    conn.commit()
+    conn.close()
+    rows = {(r["connector"], r["scope"]): r for r in client.get("/api/sources").json()["sources"]}
+    assert rows[("jira", "C3")]["status"] == "never" and rows[("jira", "C3")]["last_run"] is None
+    assert rows[("bitbucket", REPO)]["label"] == "ws/core-repo" and rows[("bitbucket", REPO)]["status"] == "never"
+    assert rows[("jira", "C3")]["queued"] is False  # no refresh is running
