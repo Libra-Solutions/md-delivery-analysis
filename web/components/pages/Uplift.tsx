@@ -68,8 +68,18 @@ const ofCount = (side: Side) => (side ? `${side.count} of ${side.of}` : "–");
 
 type GridRow = Record<string, unknown> & { id: string; person: Person };
 
+/** Shown when nobody is in the AI cohort: these screens only chart cohort members. */
+export function NoCohort() {
+  return (
+    <Text color="secondary">
+      Nobody is in the AI cohort yet. Add people, with their level and Day 0, under{" "}
+      <Link as={NextLink} href="/teams#ai-cohort">Teams → AI cohort</Link>.
+    </Text>
+  );
+}
+
 function BlockGrid({ people }: { people: Person[] }) {
-  if (!people.length) return <Text color="secondary">Nobody is in the cohort yet. Add people with the cohort command.</Text>;
+  if (!people.length) return <NoCohort />;
   const width = Math.max(...people.map((p) => p.grid.length));
   const data: GridRow[] = people.map((p) => ({ id: p.person_id, person: p }));
   const columns: TableColumn<GridRow>[] = [

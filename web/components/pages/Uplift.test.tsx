@@ -53,7 +53,7 @@ vi.mock("@/components/charts/UpliftCharts", () => ({
   UpliftChart: ({ compare, cohort, threshold }: { compare: string; cohort: unknown; threshold?: number }) => <div data-testid="chart">{"chart:" + compare + ":" + JSON.stringify(cohort) + (threshold === undefined ? "" : ":t" + threshold)}</div>,
 }));
 
-import { Uplift } from "./Uplift";
+import { NoCohort, Uplift } from "./Uplift";
 import { UpliftPerson } from "./UpliftPerson";
 
 beforeEach(() => { state.paths = []; state.search = ""; state.filters.id = ""; });
@@ -98,5 +98,14 @@ describe("Uplift", () => {
     expect(names).toEqual(["Everyone (9)", "Alpha (3)"]);
     fireEvent.click(screen.getByRole("option", { name: "Alpha (3)" }));
     expect(state.setParam).toHaveBeenCalledWith("compare", "team:a");
+  });
+});
+
+describe("NoCohort", () => {
+  afterEach(cleanup);
+  it("points to the AI cohort editor on the Teams page", () => {
+    render(<NoCohort />);
+    expect(screen.getByText(/Nobody is in the AI cohort yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Teams → AI cohort" })).toHaveAttribute("href", "/teams#ai-cohort");
   });
 });

@@ -51,6 +51,7 @@ vi.mock("@/components/charts/Charts", () => ({ seriesColour: (i: number) => "c" 
 vi.mock("@/components/charts/UpliftCharts", () => ({ UpliftChart: () => <div data-testid="uplift-chart" /> }));
 vi.mock("@/components/pages/Uplift", () => ({
   ComparePicker: () => null,
+  NoCohort: () => <p>no cohort</p>,
   useCompare: () => ({ compare: "" }),
   coverageLine: (c: Record<string, string | null> | undefined) => Object.keys(c ?? {}).map((k) => k + ": " + c?.[k]).join(" · "),
 }));

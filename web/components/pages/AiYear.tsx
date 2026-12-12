@@ -16,7 +16,7 @@ import { useApi } from "@/lib/query";
 import { filterQuery, useFilters, useSetParam } from "@/lib/filters";
 import { seriesColour } from "@/components/charts/Charts";
 import { UpliftChart } from "@/components/charts/UpliftCharts";
-import { ComparePicker, coverageLine, useCompare } from "@/components/pages/Uplift";
+import { ComparePicker, NoCohort, coverageLine, useCompare } from "@/components/pages/Uplift";
 
 const TITLES: Record<string, string> = { story_points_done: "Story points done", prs_merged: "PRs merged", reviews_given: "Reviews given" };
 
@@ -137,7 +137,7 @@ export function AiYear() {
 
   let body: ReactNode;
   if (peopleQ.error) body = <Banner status="error" title={(peopleQ.error as Error).message} />;
-  else if (people && !people.length) body = <Text color="secondary">No direct reports are set up. Add them with: delivery-analysis cohort set</Text>;
+  else if (people && !people.length) body = <NoCohort />;
   else if (!id) body = <Text color="secondary">Loading…</Text>;
   else if (detailQ.error) body = <Banner status="error" title={(detailQ.error as Error).message} />;
   else if (!d) body = <Text color="secondary">{sprint ? "Loading the year by sprint…" : "Loading the year…"}</Text>;

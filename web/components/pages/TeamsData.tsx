@@ -157,6 +157,7 @@ export function Cohort() {
 
   return (
     <VStack gap={2}>
+      <span id="ai-cohort" />
       <Heading level={3}>AI cohort</Heading>
       <Note>People tracked on the AI Teams and AI growth screens, with their level and the day they started using AI (Day 0).</Note>
       {cohort.error ? (
