@@ -59,6 +59,12 @@ export function Header() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A team id left in the URL after the team was deleted (or from another database) would make every page 404.
+  useEffect(() => {
+    if (filters.team && teams.data && !teamList.some((t) => t.team_id === filters.team)) setParam("team", "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.team, teams.data]);
+
   useEffect(() => {
     if (wasRunning.current && !running) void recheckVersion();
     wasRunning.current = running;

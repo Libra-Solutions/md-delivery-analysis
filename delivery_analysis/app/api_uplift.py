@@ -161,14 +161,9 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
     def compare_options() -> Dict[str, Any]:
         with _db(ctx) as conn:
             options = [{"value": "everyone", "label": "Everyone", "size": len(People(conn).all())}]
+            # Only Everyone and the teams are offered; the other compare values still work in old links.
             for team_id, name in _team_names(conn).items():
-                people = _team_people(conn, team_id)
-                saved = comparison.get_group(conn, team_id)
-                options.append({"value": f"team:{team_id}", "label": name, "size": len(people)})
-                options.append({"value": f"group:{team_id}", "label": f"{name} comparison group",
-                                "size": len(people) if saved is None else len(saved)})
-            options.append({"value": "cohort", "label": "My direct reports", "size": len(cohort.list_members(conn))})
-            options.append({"value": "people:", "label": "Custom people…", "size": None})
+                options.append({"value": f"team:{team_id}", "label": name, "size": len(_team_people(conn, team_id))})
             return {"options": options}
 
     @router.get("/cohort")

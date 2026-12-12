@@ -24,7 +24,7 @@ from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
-    People, map_identity, set_member_status, team_scope, unmapped_accounts,
+    People, map_identity, remove_member, set_member_status, team_scope, unmapped_accounts,
 )
 from delivery_analysis.metrics.person import person_detail
 from delivery_analysis.metrics.qa import qa_dashboard
@@ -41,7 +41,7 @@ from delivery_analysis.store.repo_selection import (
 )
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.sync.runner import utc_now_iso
-from delivery_analysis.teams.reconcile import create_team, reconcile_team
+from delivery_analysis.teams.reconcile import create_team, delete_team
 from delivery_analysis.teams.yaml_io import TeamsFileError, export_data, import_data, load_text
 
 PLANNED_SOURCES = ("bitbucket", "jira", "claude_code_analytics", "confluence")
@@ -208,6 +208,23 @@ def build_router(ctx: AppContext) -> APIRouter:
             content=body.encode("utf-8"), media_type="application/json",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
+
+    @router.get("/teams/membership")
+    def teams_membership() -> Dict[str, Any]:
+        """Every visible person with the teams they are on (an empty list when on none)."""
+        with _db(ctx) as conn:
+            people: Dict[str, Dict[str, Any]] = {}
+            for row in conn.execute(
+                "SELECT person_id, display_name FROM person WHERE excluded = 0 ORDER BY display_name COLLATE NOCASE"
+            ):
+                people[row["person_id"]] = {"person_id": row["person_id"], "name": row["display_name"], "teams": []}
+            for row in conn.execute(
+                "SELECT m.person_id, t.team_id, t.name FROM team_member m JOIN team t ON t.team_id = m.team_id "
+                "WHERE m.status != 'excluded' ORDER BY t.name COLLATE NOCASE"
+            ):
+                if row["person_id"] in people:
+                    people[row["person_id"]]["teams"].append({"team_id": row["team_id"], "name": row["name"]})
+            return {"people": list(people.values())}
 
     @router.get("/teams/{team_id}")
     def team(team_id: str) -> Dict[str, Any]:
@@ -504,9 +521,21 @@ def build_router(ctx: AppContext) -> APIRouter:
                     raise ValueError("A team needs a name.")
                 now = utc_now_iso()
                 team_id = create_team(conn, body.name.strip(), repos, body.window_days, now=now)
-                return {"team_id": team_id, "summary": reconcile_team(conn, team_id, now).summary()}
+                return {
+                    "team_id": team_id,
+                    "summary": f"Team {body.name.strip()} created. Add people to it below.",
+                }
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
+
+    @router.delete("/teams/{team_id}")
+    def remove_team(team_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                name = delete_team(conn, team_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+        return {"deleted": team_id, "name": name}
 
     @router.get("/teams/{team_id}/comparison")
     def comparison_group(team_id: str) -> Dict[str, Any]:
@@ -540,6 +569,15 @@ def build_router(ctx: AppContext) -> APIRouter:
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
         return {"team_id": team_id, "person_id": person_id, "status": body.status}
+
+    @router.delete("/teams/{team_id}/members/{person_id}")
+    def unmember(team_id: str, person_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                remove_member(conn, team_id, person_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+        return {"team_id": team_id, "person_id": person_id, "removed": True}
 
     @router.post("/identities")
     def map_account(body: IdentityIn) -> Dict[str, Any]:

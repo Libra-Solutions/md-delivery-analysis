@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 const state = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock("@/lib/query", () => ({
   useApi: (path: string | null) => {
     state.paths.push(path);
     if (path === "/api/uplift/compare-options") {
-      return { data: { options: [{ value: "everyone", label: "Everyone", size: 9 }, { value: "people:", label: "Custom people…" }] } };
+      return { data: { options: [{ value: "everyone", label: "Everyone", size: 9 }, { value: "team:a", label: "Alpha", size: 3 }] } };
     }
     if (path && path.startsWith("/api/uplift/cohort")) return { data: cohort };
     if (path && path.startsWith("/api/uplift/person/")) return { data: detail };
@@ -88,5 +88,15 @@ describe("Uplift", () => {
     render(<UpliftPerson />);
     expect(screen.getByText("Choose a person from the cohort page.")).toBeInTheDocument();
     expect(state.paths).not.toContain(expect.stringContaining("/api/uplift/person/"));
+  });
+
+  it("compare_offers_everyone_and_the_teams_and_picking_one_sets_the_url", async () => {
+    state.setParam.mockClear();
+    render(<Uplift />);
+    fireEvent.click(screen.getByRole("combobox", { name: /Compare against/ }));
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names).toEqual(["Everyone (9)", "Alpha (3)"]);
+    fireEvent.click(screen.getByRole("option", { name: "Alpha (3)" }));
+    expect(state.setParam).toHaveBeenCalledWith("compare", "team:a");
   });
 });

@@ -3,8 +3,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
-from delivery_analysis.metrics.credit import completed_issues, credit_for, credit_note, qa_shares, scoped
-from delivery_analysis.metrics.delivered import DELIVERED_AT_SQL
+from delivery_analysis.metrics.credit import completed_issues, counted_issues, credit_for, credit_note, qa_shares, scoped
 from delivery_analysis.metrics.people import People, Scope, actor_key
 from delivery_analysis.metrics.registry import Observations
 from delivery_analysis.metrics.window import Window, hours_between, weekly
@@ -15,24 +14,6 @@ OUTSIDE_NOTE = "{n} completed issue(s) belong to someone outside this team and a
 NO_DATE_NOTE = "{n} done issue(s) have no resolved date and are not counted."
 NO_POINTS_NOTE = "{n} completed issue(s) have no story points and are not counted."
 NO_QA_NOTE = "{n} completed issue(s) have no QA1 or QA2 set and are not counted."
-
-_DONE_SQL = (
-    "SELECT w.source_id, w.assignee_account, w.started_at, " + DELIVERED_AT_SQL + " AS resolved_at, "
-    "w.story_points FROM work_item w "
-    "JOIN property c ON c.record_kind = 'work_item' AND c.record_id = w.source_id "
-    "AND c.name = 'counts_for_impact' AND c.value = '1' "
-    "WHERE w.source = 'jira' AND " + DELIVERED_AT_SQL + " >= ? AND " + DELIVERED_AT_SQL + " < ? "
-    "ORDER BY " + DELIVERED_AT_SQL
-)
-
-
-_NO_DATE_SQL = (
-    "SELECT w.assignee_account FROM work_item w "
-    "JOIN property c ON c.record_kind = 'work_item' AND c.record_id = w.source_id "
-    "AND c.name = 'counts_for_impact' AND c.value = '1' "
-    "WHERE w.source = 'jira' AND w.status_category = 'done' AND " + DELIVERED_AT_SQL + " IS NULL"
-)
-
 
 def _key(account: Optional[str]) -> Optional[str]:
     """Jira and Bitbucket share one account id, so either identity can resolve the person."""
@@ -62,11 +43,12 @@ def _in_scope(rows: List[sqlite3.Row], conn: sqlite3.Connection, scope: Scope) -
 
 
 def _done(conn: sqlite3.Connection, scope: Scope, window: Window) -> Tuple[List[sqlite3.Row], int]:
-    return _in_scope(conn.execute(_DONE_SQL, (window.start, window.end)).fetchall(), conn, scope)
+    return _in_scope(completed_issues(conn, window), conn, scope)
 
 
 def _unresolved(conn: sqlite3.Connection, scope: Scope) -> int:
-    return len(_in_scope(conn.execute(_NO_DATE_SQL).fetchall(), conn, scope)[0])
+    undated = [row for row in counted_issues(conn) if row["status_category"] == "done" and row["resolved_at"] is None]
+    return len(_in_scope(undated, conn, scope)[0])
 
 
 def _notes(obs: Observations, unassigned: int, outside: int, unresolved: int = 0) -> None:

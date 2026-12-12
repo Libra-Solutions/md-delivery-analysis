@@ -49,13 +49,15 @@ _QA_SQL = (
 
 _QA_NAME = re.compile(r"^qa_?([12])_\d+$")  # `QA1` and `QA 1` both name a QA slot
 
-_DONE_SQL = (
-    "SELECT w.source_id, w.key, w.type, w.assignee_account, w.started_at, " + DELIVERED_AT_SQL + " AS resolved_at, "
-    "w.story_points FROM work_item w "
+# Every Jira issue that counts for impact, with its delivered date (NULL when it has none). Read once per
+# connection and filtered per window in Python: the property join scans the whole table, so running it once per
+# 30-day block made the uplift pages take seconds.
+COUNTED_SQL = (
+    "SELECT w.source_id, w.key, w.type, w.assignee_account, w.started_at, w.status_category, "
+    + DELIVERED_AT_SQL + " AS resolved_at, w.story_points FROM work_item w "
     "JOIN property c ON c.record_kind = 'work_item' AND c.record_id = w.source_id "
     "AND c.name = 'counts_for_impact' AND c.value = '1' "
-    "WHERE w.source = 'jira' AND " + DELIVERED_AT_SQL + " >= ? AND " + DELIVERED_AT_SQL + " < ? "
-    "ORDER BY " + DELIVERED_AT_SQL + ", w.key"
+    "WHERE w.source = 'jira' ORDER BY " + DELIVERED_AT_SQL + ", w.key"
 )
 _PR_AUTHORS_SQL = (
     "SELECT DISTINCT l.to_id AS issue_id, c.source_id AS pr_id, c.author_account AS author "
@@ -140,8 +142,15 @@ def _split(accounts: Dict[str, Dict[str, str]], first: str, second: str, second_
     return shares
 
 
+def counted_issues(conn: sqlite3.Connection) -> List[sqlite3.Row]:
+    """Every Jira issue that counts for impact (see COUNTED_SQL), remembered for the connection."""
+    return all_rows(conn, COUNTED_SQL)
+
+
 def completed_issues(conn: sqlite3.Connection, window: Window) -> List[sqlite3.Row]:
-    return conn.execute(_DONE_SQL, (window.start, window.end)).fetchall()
+    """Counted issues delivered inside the window, oldest first (text compare, as SQLite does)."""
+    return [row for row in counted_issues(conn)
+            if row["resolved_at"] is not None and window.start <= row["resolved_at"] < window.end]
 
 
 def credit_for(conn: sqlite3.Connection, window: Window) -> Credit:

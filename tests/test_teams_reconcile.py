@@ -276,3 +276,34 @@ def test_teams_on_sources_that_were_not_synced_are_left_alone(conn, add_commit, 
     assert roster(conn, team) == {}
     lines, _ = reconcile_all(conn, NOW, sources={"bitbucket"})
     assert len(lines) == 1 and roster(conn, team)["Ann Example"] == "active"
+
+
+def test_deleting_a_team_removes_its_repos_roster_and_comparison_group_but_keeps_people(conn, add_commit, team, make_id):
+    from delivery_analysis.teams.reconcile import delete_team
+
+    seed_core(add_commit)
+    reconcile_team(conn, team, NOW, make_id=make_id)
+    person = conn.execute("SELECT person_id FROM team_member WHERE team_id = ? LIMIT 1", (team,)).fetchone()["person_id"]
+    conn.execute("INSERT INTO comparison_member (team_id, person_id) VALUES (?, ?)", (team, person))
+    people_before = conn.execute("SELECT COUNT(*) AS n FROM person").fetchone()["n"]
+
+    assert delete_team(conn, team) == "Core"
+
+    for table in ("team", "team_repo", "team_member", "comparison_member"):
+        assert conn.execute(f"SELECT COUNT(*) AS n FROM {table} WHERE team_id = ?", (team,)).fetchone()["n"] == 0
+    assert conn.execute("SELECT COUNT(*) AS n FROM person").fetchone()["n"] == people_before
+    with pytest.raises(LookupError):
+        delete_team(conn, team)
+
+
+def test_deleting_a_team_keeps_a_shared_repository_on_the_other_team_and_selected(conn, team, make_id):
+    from delivery_analysis.store.repo_selection import add_repo, list_selected
+    from delivery_analysis.teams.reconcile import delete_team
+
+    add_repo(conn, "bitbucket", "r1", "ws", "web", NOW)
+    other = create_team(conn, "Platform", REPOS, 90, now=NOW, make_id=make_id)
+
+    delete_team(conn, team)
+
+    assert [tuple(r) for r in conn.execute("SELECT repository_source, repository_id FROM team_repo WHERE team_id = ?", (other,))] == [("bitbucket", "r1")]
+    assert [r["repository_id"] for r in list_selected(conn)] == ["r1"]

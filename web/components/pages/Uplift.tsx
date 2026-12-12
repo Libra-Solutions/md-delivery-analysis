@@ -18,8 +18,6 @@ import { useApi } from "@/lib/query";
 import { filterQuery, useFilters, useSetParam } from "@/lib/filters";
 import { UpliftChart } from "@/components/charts/UpliftCharts";
 
-export const CUSTOM = "people:";
-
 type Option = { value: string; label: string; size?: number | null };
 type Side = { count: number; of: number } | null | undefined;
 type Block = { value: number | null; median: number | null; partial?: boolean };
@@ -39,62 +37,28 @@ export function coverageLine(c: Record<string, string | null> | undefined): stri
 /** The "Compare against" choice lives in the URL as compare= (everyone when absent). */
 export function useCompare() {
   const params = useSearchParams();
-  const compare = params.get("compare") ?? "";
-  const isCustom = compare.startsWith(CUSTOM);
-  const ids = isCustom ? compare.slice(CUSTOM.length).split(",").filter(Boolean) : [];
-  return { compare, isCustom, ids };
+  return { compare: params.get("compare") ?? "" };
 }
 
-function PeoplePicker({ selected, onApply }: { selected: string[]; onApply: (ids: string[]) => void }) {
-  const filters = useFilters();
-  const people = useApi("/api/people" + filterQuery(filters));
-  const [chosen, setChosen] = useState<string[]>(selected);
-  const list = (people.data as { people?: { person_id: string; name: string }[] } | undefined)?.people ?? [];
-  if (people.error) return <Banner status="error" title={(people.error as Error).message} />;
-  const toggle = (id: string, on: boolean) => setChosen((c) => (on ? [...c.filter((x) => x !== id), id] : c.filter((x) => x !== id)));
-  return (
-    <Card>
-      <VStack gap={2}>
-        <HStack gap={2} align="center" wrap="wrap">
-          <Button label="Select all" variant="secondary" onClick={() => setChosen(list.map((p) => p.person_id))} />
-          <Button label="Clear" variant="secondary" onClick={() => setChosen([])} />
-          <Button label="Apply" isDisabled={chosen.length < 2} onClick={() => onApply(chosen)} />
-          <Text color="secondary">{chosen.length < 2 ? "Pick at least 2 people" : chosen.length + " people ticked"}</Text>
-        </HStack>
-        {list.map((p) => (
-          <CheckboxInput key={p.person_id} label={p.name} value={chosen.includes(p.person_id)} onChange={(on) => toggle(p.person_id, on)} />
-        ))}
-      </VStack>
-    </Card>
-  );
-}
-
-/** Compare-against selector plus the custom people checklist. */
+/** Compare-against selector: Everyone or one of the teams. */
 export function ComparePicker({ info }: { info?: { value: string; label: string; note?: string } }) {
-  const { compare, isCustom, ids } = useCompare();
+  const { compare } = useCompare();
   const setParam = useSetParam();
   const options = useApi("/api/uplift/compare-options");
-  const [pickingCustom, setPickingCustom] = useState(false);
   const list = (options.data as { options?: Option[] } | undefined)?.options ?? [];
-  const items = list.map((o) => {
-    let label = o.size === null || o.size === undefined ? o.label : `${o.label} (${o.size})`;
-    if (o.value === CUSTOM && isCustom) label = info?.value === compare ? info.label : ids.length + " chosen people";
-    return { value: o.value, label };
-  });
-  const value = isCustom ? CUSTOM : compare || "everyone";
+  const value = compare || "everyone";
+  const items = list.map((o) => ({
+    value: o.value,
+    label: o.size === null || o.size === undefined ? o.label : `${o.label} (${o.size})`,
+  }));
+  // An older link may carry a base that is no longer offered: show it so the selector is not blank.
+  if (list.length && !items.some((i) => i.value === value) && info?.value === value) items.push({ value, label: info.label });
   return (
     <VStack gap={2}>
       <Selector
         label="Compare against" options={items} value={value}
-        onChange={(v) => {
-          if (v === CUSTOM) { setPickingCustom(true); return; }
-          setPickingCustom(false);
-          setParam("compare", v === "everyone" ? "" : v);
-        }}
+        onChange={(v) => setParam("compare", !v || v === "everyone" ? "" : v)}
       />
-      {(pickingCustom || isCustom) && (
-        <PeoplePicker selected={ids} onApply={(picked) => { setPickingCustom(false); setParam("compare", CUSTOM + picked.join(",")); }} />
-      )}
       {info?.note ? <Text color="secondary">{info.note}</Text> : null}
     </VStack>
   );
@@ -162,7 +126,7 @@ export function Uplift() {
 
   return (
     <VStack as="main" gap={3}>
-      <Heading level={2}>AI uplift</Heading>
+      <Heading level={2}>AI Teams</Heading>
       <ComparePicker info={d?.compare} />
       {body}
     </VStack>

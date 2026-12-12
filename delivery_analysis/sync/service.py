@@ -15,8 +15,7 @@ from delivery_analysis.metrics.impact_build import rebuild_impact
 from delivery_analysis.metrics.sprints import derive_sprints
 from delivery_analysis.settings import Settings, redact, secret_values
 from delivery_analysis.sync.runner import SourceResult, run_sync, utc_now_iso
-from delivery_analysis.teams.auto import discover_selected_teams
-from delivery_analysis.teams.reconcile import reconcile_all, stale_repo_keys
+from delivery_analysis.teams.reconcile import auto_map_committers
 from delivery_analysis.tokens.rebuild import rebuild as rebuild_tokens
 
 logger = logging.getLogger(__name__)
@@ -53,7 +52,7 @@ def sync_and_reconcile(
     fetch_code: bool = False,
     progress: Optional[Callable[[str, str, str], None]] = None,
 ) -> Tuple[List[SourceResult], List[str], int]:
-    """Sync, then update every team. Returns (results, team summary lines, failed team count).
+    """Sync, then map committers to people (teams are never touched). Returns (results, summary lines, 0).
 
     fetch_code lets the code build fetch clones (needs BITBUCKET); otherwise only existing clones are read.
     """
@@ -83,26 +82,14 @@ def sync_and_reconcile(
     discovery_lines: List[str] = []
     if only is None or only == "bitbucket":
         try:
-            with _step("team discovery"):
-                for line in discover_selected_teams(conn, utc_now_iso(), settings.window_days):
-                    line = redact(line, secrets)
-                    logger.info("after sync: team discovery: %s", line)
-                    discovery_lines.append(line)
-        except Exception as exc:  # discovery must never fail the sync
-            _failed(discovery_lines, "Team discovery failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
-    try:
-        with _step("team update"):
-            lines, failed_teams = reconcile_all(
-                conn,
-                utc_now_iso(),
-                stale_repo_keys(conn),
-                {only} if only else None,
-                lambda text: redact(text, secrets),
-            )
-    except Exception as exc:
-        lines = []
-        _failed(lines, "Team update failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
-        failed_teams = 1
+            with _step("people mapping"):
+                result = auto_map_committers(conn)
+                if result.changed:
+                    discovery_lines.append(result.summary())
+        except Exception as exc:  # mapping must never fail the sync
+            _failed(discovery_lines, "Account mapping failed: " + redact(str(exc) or exc.__class__.__name__, secrets))
+    lines: List[str] = []
+    failed_teams = 0  # a sync never touches teams, so no team update can fail
     if only is None or only in ("jira", "bitbucket"):
         fetch = fetch_code and bool((environ.get("BITBUCKET") or "").strip())
         try:
