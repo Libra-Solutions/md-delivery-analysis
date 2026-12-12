@@ -17,8 +17,9 @@ def fakes(monkeypatch):
     calls = []
     if os.environ.get("SUPERLITE_REAL") == "1":
         return calls
-    monkeypatch.setattr(api_uplift.cohort, "list_members", lambda conn: MEMBERS)
+    monkeypatch.setattr(api_uplift, "_tracked", lambda conn, team: ["p-ann"])
     monkeypatch.setattr(api_uplift.coverage, "data_coverage", lambda conn: {"pull_requests": "2026-06-12"})
+    monkeypatch.setattr(api_uplift.ai_year, "ai_start", lambda conn, pid: date(2026, 9, 19))
 
     def person_blocks(conn, pid, scope, metric, day0, today, tz, group=None):
         calls.append(("blocks", metric, scope.team_id))
@@ -48,10 +49,10 @@ def fakes(monkeypatch):
     return calls
 
 
-def test_not_in_cohort_404(tmp_path, fakes):
+def test_unknown_person_404(tmp_path, fakes):
     client, *_ = make(tmp_path)
-    r = client.get("/api/uplift/person/p-bob")
-    assert r.status_code == 404 and r.json() == {"detail": "p-bob is not in the cohort."}
+    r = client.get("/api/uplift/person/p-nobody")
+    assert r.status_code == 404 and r.json() == {"detail": "No person with id p-nobody."}
 
 
 def _needs_fakes():
@@ -67,7 +68,7 @@ def _blk(index, value, median, partial=False):
 def test_at_or_above_median_counts_ended_blocks_only(tmp_path, monkeypatch):
     blocks = [_blk(-3, 5.0, 4.0), _blk(-2, 4.0, 4.0), _blk(-1, 3.0, 4.0),
               _blk(0, 9.0, 4.0), _blk(1, 1.0, 4.0, partial=True)]
-    monkeypatch.setattr(api_uplift.cohort, "list_members", lambda conn: MEMBERS)
+    monkeypatch.setattr(api_uplift, "_tracked", lambda conn, team: ["p-ann"])
     monkeypatch.setattr(api_uplift.coverage, "data_coverage", lambda conn: {})
     monkeypatch.setattr(api_uplift.uplift, "person_blocks",
                         lambda conn, pid, scope, metric, day0, today, tz, group=None: {"blocks": blocks})
@@ -87,7 +88,13 @@ def test_team_param(tmp_path, fakes):
 
 def test_names_raw(tmp_path, fakes):
     _needs_fakes()
-    client, *_ = make(tmp_path)
+    from delivery_analysis.store import db
+
+    client, path, *_ = make(tmp_path)
+    conn = db.connect(path)
+    conn.execute("UPDATE person SET display_name = 'Ann <b>Example</b>' WHERE person_id = 'p-ann'")
+    conn.commit()
+    conn.close()
     body = client.get("/api/uplift/cohort").json()
     assert body["people"][0]["name"] == "Ann <b>Example</b>"
 
@@ -98,7 +105,7 @@ def test_cohort_payload(tmp_path, fakes):
     body = client.get("/api/uplift/cohort").json()
     assert body["coverage"] == {"pull_requests": "2026-06-12"}
     p = body["people"][0]
-    assert p["person_id"] == "p-ann" and p["level"] == "Mid" and p["day0"] == "2026-09-19"
+    assert p["person_id"] == "p-ann" and "level" not in p and p["day0"] == "2026-09-19"
     assert p["day_reached"] == 26 and p["grid"] == [BLOCK] and "person" in p["points"]
 
 
@@ -146,8 +153,7 @@ def test_compare_team_group_and_cohort_sizes(tmp_path, fakes):
     assert set(_groups(fakes, "blocks")[-1]) == both
     assert set(_groups(fakes, "windows")[-1]) == both and set(_groups(fakes, "table")[-1]) == both
     assert client.get("/api/uplift/cohort", params={"compare": "team:t1"}).json()["compare"]["size"] == 2
-    assert _compare(client, "cohort").json()["compare"] == {"value": "cohort", "label": "My direct reports", "size": 1}
-    assert _groups(fakes, "blocks")[-1] == ["p-ann"]
+    assert _compare(client, "cohort").status_code == 400  # the AI cohort is gone
 
 
 def test_compare_group_falls_back_to_the_team_with_a_note(tmp_path, fakes):
@@ -180,7 +186,7 @@ def test_compare_bad_value_and_unknown_team(tmp_path, fakes):
 def test_compare_keeps_team_for_repositories(tmp_path, fakes):
     _needs_fakes()
     client, *_ = make(tmp_path)
-    body = _compare(client, "cohort", team="t1").json()
+    body = _compare(client, "people:p-ann", team="t1").json()
     assert ("blocks", "story_points_done", "t1") in fakes
     assert body["compare"]["size"] == 1
 
@@ -223,12 +229,7 @@ def test_compare_people_bad_ids_and_empty_list_are_400(tmp_path, fakes):
 
 
 def test_real_layer_compare_people_changes_the_median(tmp_path):
-    from delivery_analysis.store import cohort, db
-
     client, path, *_ = make(tmp_path)
-    conn = db.connect(path)
-    cohort.set_member(conn, "p-ann", "Mid", "2026-09-19")
-    conn.close()
 
     def medians(value):
         body = client.get("/api/uplift/person/p-ann", params={"compare": value})
@@ -258,13 +259,8 @@ def test_facts_scale_window_points_to_30_days():
 
 
 def test_real_metrics_layer_without_fakes(tmp_path):
-    from delivery_analysis.store import cohort, db
-
     client, path, *_ = make(tmp_path)
-    conn = db.connect(path)
-    person_id = conn.execute("SELECT person_id FROM person ORDER BY person_id").fetchone()["person_id"]
-    cohort.set_member(conn, person_id, "Mid", "2026-09-19")
-    conn.close()
+    person_id = "p-ann"  # on team t1, first by name
     body = client.get(f"/api/uplift/person/{person_id}")
     assert body.status_code == 200, body.text
     data = body.json()
@@ -276,14 +272,27 @@ def test_real_metrics_layer_without_fakes(tmp_path):
 
 
 def test_real_layer_with_compare(tmp_path):
-    from delivery_analysis.store import cohort, db
-
     client, path, *_ = make(tmp_path)
-    conn = db.connect(path)
-    cohort.set_member(conn, "p-ann", "Mid", "2026-09-19")
-    conn.close()
-    for value, size in (("team:t1", 2), ("group:t1", 2), ("cohort", 1), ("everyone", 3)):
+    for value, size in (("team:t1", 2), ("group:t1", 2), ("everyone", 3)):
         body = client.get("/api/uplift/person/p-ann", params={"compare": value})
         assert body.status_code == 200, body.text
         assert body.json()["compare"]["size"] == size
     assert client.get("/api/uplift/cohort", params={"compare": "team:t1"}).json()["compare"]["size"] == 2
+
+
+def test_ai_screens_track_team_members_not_a_cohort(tmp_path):
+    client, *_ = make(tmp_path)
+    for path in ("/api/uplift/cohort", "/api/uplift/year/people"):
+        everyone = [p["person_id"] for p in client.get(path).json()["people"]]
+        assert everyone == ["p-ann", "p-bob"]  # members of any team; Cy is inactive, Dee excluded
+        assert [p["person_id"] for p in client.get(path, params={"team": "t1"}).json()["people"]] == ["p-ann", "p-bob"]
+        assert client.get(path, params={"team": "nope"}).status_code == 404
+
+
+def test_level_is_picked_on_the_person_screens(tmp_path):
+    client, *_ = make(tmp_path)
+    for path in ("/api/uplift/person/p-ann", "/api/uplift/year/person/p-ann"):
+        body = client.get(path).json()
+        assert body["level"] == "Mid" and body["levels"] == ["Mid", "Senior"]
+        assert client.get(path, params={"level": "Senior"}).json()["level"] == "Senior"
+        assert client.get(path, params={"level": "Junior"}).status_code == 400

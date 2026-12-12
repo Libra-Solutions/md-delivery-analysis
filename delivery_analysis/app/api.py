@@ -35,7 +35,7 @@ from delivery_analysis.metrics.weekly_points import weekly_points
 from delivery_analysis.metrics.tickets import ticket_costs
 from delivery_analysis.metrics.window import ISO_Z, Window, make_window
 from delivery_analysis.settings import CONFIG_VARS, CREDENTIAL_VARS, credential_status
-from delivery_analysis.store import cohort, comparison, project_selection
+from delivery_analysis.store import comparison, project_selection
 from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import (
     add_repo, detail_progress, list_selected, remove_repo, resolve as resolve_selected,
@@ -92,11 +92,6 @@ class StatusIn(BaseModel):
 class TeamsFileIn(BaseModel):
     filename: str
     content: str
-
-
-class CohortIn(BaseModel):
-    level: str
-    day0: str
 
 
 MAX_TEAMS_FILE = 5_000_000
@@ -746,30 +741,6 @@ def build_router(ctx: AppContext) -> APIRouter:
                 return {"lines": [ctx.clean(line) for line in import_data(conn, data, [], utc_now_iso())]}
             except (TeamsFileError, ValueError, LookupError) as exc:
                 raise _fail(ctx, 400, exc)
-
-    @router.get("/cohort")
-    def cohort_list() -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            return {"members": cohort.list_members(conn), "levels": list(cohort.LEVELS)}
-
-    @router.put("/cohort/{person_id}")
-    def cohort_set(person_id: str, body: CohortIn) -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            try:
-                cohort.set_member(conn, person_id, body.level, body.day0)
-            except LookupError as exc:
-                raise _fail(ctx, 404, exc)
-            except ValueError as exc:
-                raise _fail(ctx, 400, exc)
-            return next(row for row in cohort.list_members(conn) if row["person_id"] == person_id)
-
-    @router.delete("/cohort/{person_id}")
-    def cohort_remove(person_id: str) -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            removed = cohort.remove_member(conn, person_id)
-        if not removed:
-            raise HTTPException(status_code=404, detail="That person is not in the cohort.")
-        return {"removed": True}
 
     @router.post("/refresh")
     def refresh(body: RefreshIn) -> Dict[str, Any]:

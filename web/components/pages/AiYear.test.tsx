@@ -20,7 +20,7 @@ const detail: any = {  // eslint-disable-line @typescript-eslint/no-explicit-any
 vi.mock("@/lib/query", () => ({
   useApi: (path: string | null) => {
     state.paths.push(path);
-    if (path === "/api/uplift/year/people") {
+    if (path === "/api/uplift/year/people?team=core") {  // the chosen team's members
       return { data: { people: [{ person_id: "p 1", name: "Ada", level: "Senior", ai_start: "2026-03-01" }] } };
     }
     if (path && path.startsWith("/api/uplift/year/person/")) return { data: detail };
@@ -51,7 +51,9 @@ vi.mock("@/components/charts/Charts", () => ({ seriesColour: (i: number) => "c" 
 vi.mock("@/components/charts/UpliftCharts", () => ({ UpliftChart: () => <div data-testid="uplift-chart" /> }));
 vi.mock("@/components/pages/Uplift", () => ({
   ComparePicker: () => null,
-  NoCohort: () => <p>no cohort</p>,
+  NoMembers: () => <p>no members</p>,
+  LevelPicker: () => null,
+  useLevel: () => "",
   useCompare: () => ({ compare: "" }),
   coverageLine: (c: Record<string, string | null> | undefined) => Object.keys(c ?? {}).map((k) => k + ": " + c?.[k]).join(" · "),
 }));
@@ -63,7 +65,7 @@ afterEach(() => { cleanup(); state.paths.length = 0; });
 describe("AiYear", () => {
   it("year_people_rows", () => {
     render(<AiYear />);
-    expect(screen.getAllByText("Ada · Senior · AI start 2026-03-01").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Ada · AI start 2026-03-01").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Before AI")).toHaveLength(2);
     expect(screen.getAllByText("Since AI")).toHaveLength(2);
     expect(screen.getByText("Merged PRs")).toBeTruthy();

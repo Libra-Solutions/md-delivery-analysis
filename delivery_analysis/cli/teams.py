@@ -32,14 +32,14 @@ def register(commands) -> None:
     discover.add_argument("--since", default="90d", help="Window, a number of days such as 90d (default 90d)")
     discover.add_argument("--save", metavar="NAME", help="Create a team with this name and load its roster")
 
-    importer = actions.add_parser("import", help="Load teams, identity links and the cohort from a .json or .yaml file")
+    importer = actions.add_parser("import", help="Load teams and identity links from a .json or .yaml file")
     importer.add_argument("path")
     importer.add_argument(
         "--repo", action="append", metavar="SOURCE:REPO",
         help="Repository the imported teams are kept up to date from (repeatable)",
     )
 
-    exporter = actions.add_parser("export", help="Write teams (repos, active members, accounts) and the cohort to a .json or .yaml file")
+    exporter = actions.add_parser("export", help="Write teams (repos, active members, accounts) to a .json or .yaml file")
     exporter.add_argument("path")
     exporter.add_argument("--team", help="Only this team")
 

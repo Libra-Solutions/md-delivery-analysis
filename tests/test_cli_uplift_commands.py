@@ -16,13 +16,12 @@ def run(args, tmp_path):
 def test_help_lists_commands(tmp_path, capsys):
     assert run([], tmp_path) == 0
     out = capsys.readouterr().out
-    assert "cohort" in out
+    assert "cohort" not in out
     assert "backfill" in out
 
 
-def test_cohort_dispatch(tmp_path):
-    assert main(
-        ["cohort", "list"],
-        env_path=tmp_path / "missing.env",
-        environ=make_env(tmp_path),
-    ) == 0
+def test_cohort_command_is_gone(tmp_path):
+    import pytest
+
+    with pytest.raises(SystemExit):
+        main(["cohort", "list"], env_path=tmp_path / "missing.env", environ=make_env(tmp_path))

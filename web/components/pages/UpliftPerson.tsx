@@ -12,7 +12,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useApi } from "@/lib/query";
 import { filterQuery, useFilters } from "@/lib/filters";
 import { UpliftChart } from "@/components/charts/UpliftCharts";
-import { ComparePicker, coverageLine, useCompare } from "@/components/pages/Uplift";
+import { ComparePicker, LevelPicker, coverageLine, useCompare, useLevel } from "@/components/pages/Uplift";
 
 const TITLES: Record<string, string> = { story_points_done: "Story points done", prs_merged: "PRs merged", reviews_given: "Reviews given" };
 const QUALITY: Record<string, string> = {
@@ -93,13 +93,14 @@ function metricTable(table: Detail["graphs"][string]["table"], who: string) {
 export function UpliftPerson() {
   const filters = useFilters();
   const { compare } = useCompare();
+  const level = useLevel();
   const id = filters.id;
-  const detail = useApi(id ? "/api/uplift/person/" + encodeURIComponent(id) + filterQuery(filters, { compare }) : null);
+  const detail = useApi(id ? "/api/uplift/person/" + encodeURIComponent(id) + filterQuery(filters, { compare, level }) : null);
   const d = detail.data as Detail | undefined;
   const who = d?.compare?.label ?? "everyone";
 
   let body: ReactNode;
-  if (!id) body = <Text color="secondary">Choose a person from the cohort page.</Text>;
+  if (!id) body = <Text color="secondary">Choose a person on the AI Teams page.</Text>;
   else if (detail.error) body = <Banner status="error" title={(detail.error as Error).message} />;
   else if (!d) body = <Text color="secondary">Loading… this can take a minute.</Text>;
   else {
@@ -107,7 +108,7 @@ export function UpliftPerson() {
     Object.keys(d.how_they_worked).forEach((m) => d.how_they_worked[m].forEach((w) => { if (!labels.includes(w.label)) labels.push(w.label); }));
     body = (
       <VStack gap={3}>
-        <Text color="secondary">{`${d.level} · Day 0 ${d.day0} · Day ${d.day_reached} of 90`}</Text>
+        <Text color="secondary">{`Day 0 (first Claude use) ${d.day0} · Day ${d.day_reached} of 90`}</Text>
         <Text color="secondary">{"Data covered up to " + coverageLine(d.coverage)}</Text>
         {Object.keys(d.graphs).map((name) => {
           const g = d.graphs[name];
@@ -162,8 +163,9 @@ export function UpliftPerson() {
 
   return (
     <VStack as="main" gap={3}>
-      <Link as={NextLink} href={"/uplift" + filterQuery(filters, { compare })}>Back to the cohort</Link>
+      <Link as={NextLink} href={"/uplift" + filterQuery(filters, { compare })}>Back to AI Teams</Link>
       <Heading level={2}>{d?.person.name ?? "AI Teams"}</Heading>
+      <LevelPicker />
       <ComparePicker info={d?.compare} />
       {body}
     </VStack>

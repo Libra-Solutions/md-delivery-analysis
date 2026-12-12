@@ -13,7 +13,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { loadFresh, useApi, useWrite } from "@/lib/query";
 import { useOptimisticHide } from "@/lib/optimistic";
 import { useFilters, useSetParam } from "@/lib/filters";
-import { Cohort, TeamsFile } from "@/components/pages/TeamsData";
+import { TeamsFile } from "@/components/pages/TeamsData";
 
 type TeamRow = {
   team_id: string; name: string; repos: { repository_id: string; name?: string }[];
@@ -30,7 +30,7 @@ type TeamDetail = {
 };
 type Unmapped = { source: string; account: string; name_hint?: string | null; activity: number };
 type Person = { person_id: string; name: string };
-type DupPerson = { person_id: string; name: string; emails: string[]; accounts: string[]; teams: string[]; cohort: boolean };
+type DupPerson = { person_id: string; name: string; emails: string[]; accounts: string[]; teams: string[] };
 type DupGroup = { name: string; people: DupPerson[] };
 type MergeRow = {
   merge_id: string; kept_id: string; kept_name: string | null; merged_id: string; merged_name: string | null;
@@ -247,9 +247,9 @@ function UnmappedRow({ u, team, teams, removeWith }: {
   );
 }
 
-/** The person a merge keeps by default: on a team or in the cohort first, then the one with more linked accounts. */
+/** The person a merge keeps by default: on a team first, then the one with more linked accounts. */
 function bestKeep(people: DupPerson[]): string {
-  const score = (p: DupPerson) => (p.teams.length ? 4 : 0) + (p.cohort ? 2 : 0) + (p.emails.length + p.accounts.length) / 100;
+  const score = (p: DupPerson) => (p.teams.length ? 4 : 0) + (p.emails.length + p.accounts.length) / 100;
   return [...people].sort((a, b) => score(b) - score(a))[0].person_id;
 }
 
@@ -277,7 +277,7 @@ function DuplicateGroup({ group, removeWith }: {
         <Text weight="semibold">{group.name}</Text>
         {group.people.map((p) => (
           <Text key={p.person_id} type="supporting">
-            {label(p) + (p.teams.length ? " · teams: " + p.teams.join(", ") : "") + (p.cohort ? " · in cohort" : "")}
+            {label(p) + (p.teams.length ? " · teams: " + p.teams.join(", ") : "")}
           </Text>
         ))}
       </VStack>
@@ -317,7 +317,7 @@ function MergePeople() {
   return (
     <VStack gap={2}>
       <Heading level={3}>Duplicate people</Heading>
-      <Note>One person who commits from two email domains shows up twice. Merging keeps one person with every email, account, team place and cohort entry; later syncs keep them together.</Note>
+      <Note>One person who commits from two email domains shows up twice. Merging keeps one person with every email, account and team place; later syncs keep them together.</Note>
       {duplicates.error ? <Failure error={duplicates.error} /> : null}
       {groups.length ? (
         groups.map((g) => <DuplicateGroup key={g.people.map((p) => p.person_id).join("+")} group={g} removeWith={removeWith} />)
@@ -335,7 +335,7 @@ function MergePeople() {
   );
 }
 
-/** Merges that can be undone; Unmerge brings the person back with their accounts, teams and cohort entry. */
+/** Merges that can be undone; Unmerge brings the person back with their accounts and teams. */
 function MergedPeople() {
   const merges = useApi("/api/people/merges");
   const write = useWrite();
@@ -361,7 +361,7 @@ function MergedPeople() {
   return (
     <VStack gap={2}>
       <Heading level={3}>Merged people</Heading>
-      <Note>Unmerge brings a person back with their emails, accounts, team places and cohort entry. Their AI and credit numbers follow at the next sync.</Note>
+      <Note>Unmerge brings a person back with their emails, accounts and team places. Their AI and credit numbers follow at the next sync.</Note>
       {merges.error ? <Failure error={merges.error} /> : merges.data ? (
         <Table data={rows} columns={columns} idKey="merge_id" emptyState={<Note>No merges yet.</Note>} />
       ) : null}
@@ -431,7 +431,6 @@ export function TeamsView() {
           <Note>Loading unmapped accounts…</Note>
         )}
       </VStack>
-      <Cohort />
       <TeamsFile />
     </VStack>
   );

@@ -22,7 +22,7 @@ type Option = { value: string; label: string; size?: number | null };
 type Side = { count: number; of: number } | null | undefined;
 type Block = { value: number | null; median: number | null; partial?: boolean };
 type Person = {
-  person_id: string; name: string; level: string; day_reached: number;
+  person_id: string; name: string; day_reached: number;
   at_or_above_median?: { before?: Side; after?: Side }; grid: Block[]; points: unknown;
 };
 type Cohort = {
@@ -68,23 +68,39 @@ const ofCount = (side: Side) => (side ? `${side.count} of ${side.of}` : "–");
 
 type GridRow = Record<string, unknown> & { id: string; person: Person };
 
-/** Shown when nobody is in the AI cohort: these screens only chart cohort members. */
-export function NoCohort() {
+/** Shown when the chosen team (or every team) has nobody on it: these screens chart team members. */
+export function NoMembers() {
   return (
     <Text color="secondary">
-      Nobody is in the AI cohort yet. Add people, with their level and Day 0, under{" "}
-      <Link as={NextLink} href="/teams#ai-cohort">Teams → AI cohort</Link>.
+      Nobody is on this team yet. Add members on the <Link as={NextLink} href="/teams">Teams</Link> page.
     </Text>
   );
 }
 
+/** Level of the expectation thresholds on the person screens (Mid unless chosen). */
+export function useLevel(): string {
+  return useSearchParams().get("level") ?? "";
+}
+
+export function LevelPicker() {
+  const level = useLevel();
+  const setParam = useSetParam();
+  return (
+    <Selector
+      label="Level" width={140}
+      options={[{ value: "Mid", label: "Mid" }, { value: "Senior", label: "Senior" }]}
+      value={level || "Mid"}
+      onChange={(v) => setParam("level", !v || v === "Mid" ? "" : v)}
+    />
+  );
+}
+
 function BlockGrid({ people }: { people: Person[] }) {
-  if (!people.length) return <NoCohort />;
+  if (!people.length) return <NoMembers />;
   const width = Math.max(...people.map((p) => p.grid.length));
   const data: GridRow[] = people.map((p) => ({ id: p.person_id, person: p }));
   const columns: TableColumn<GridRow>[] = [
     { key: "name", header: "Person", renderCell: ({ person }) => person.name },
-    { key: "level", header: "Level", renderCell: ({ person }) => person.level },
     ...Array.from({ length: width }, (_, i) => ({
       key: "block" + i, header: "Block " + i,
       renderCell: ({ person }: GridRow) => {
@@ -106,7 +122,7 @@ export function Uplift() {
 
   let body: ReactNode;
   if (cohort.error) body = <Banner status="error" title={(cohort.error as Error).message} />;
-  else if (!d) body = <Text color="secondary">Loading the cohort… this can take a minute.</Text>;
+  else if (!d) body = <Text color="secondary">Loading the team… this can take a minute.</Text>;
   else {
     body = (
       <VStack gap={3}>
@@ -118,7 +134,7 @@ export function Uplift() {
                 <Link as={NextLink} href={"/uplift/person" + filterQuery(filters, { id: p.person_id, compare })}>{p.name}</Link>
               </Heading>
               <Text color="secondary">
-                {`${p.level} · Day ${p.day_reached} of 90 · blocks at or above the median of the comparison group, before Day 0: ${ofCount(p.at_or_above_median?.before)}, after: ${ofCount(p.at_or_above_median?.after)}`}
+                {`Day ${p.day_reached} of 90 since their first Claude use · blocks at or above the median of the comparison group, before Day 0: ${ofCount(p.at_or_above_median?.before)}, after: ${ofCount(p.at_or_above_median?.after)}`}
               </Text>
               <UpliftChart cohort={p.points} compare={compare} />
             </VStack>

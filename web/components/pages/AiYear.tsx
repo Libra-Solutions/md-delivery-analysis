@@ -16,12 +16,12 @@ import { useApi } from "@/lib/query";
 import { filterQuery, useFilters, useSetParam } from "@/lib/filters";
 import { seriesColour } from "@/components/charts/Charts";
 import { UpliftChart } from "@/components/charts/UpliftCharts";
-import { ComparePicker, NoCohort, coverageLine, useCompare } from "@/components/pages/Uplift";
+import { ComparePicker, LevelPicker, NoMembers, coverageLine, useCompare, useLevel } from "@/components/pages/Uplift";
 
 const TITLES: Record<string, string> = { story_points_done: "Story points done", prs_merged: "PRs merged", reviews_given: "Reviews given" };
 
 type Cell = string | number | null | undefined;
-type YearPerson = { person_id: string; name: string; level: string; ai_start?: string | null; at_data_start?: boolean };
+type YearPerson = { person_id: string; name: string; ai_start?: string | null; at_data_start?: boolean };
 type Stats = { median?: number | null; average?: number | null; low?: number | null; high?: number | null; count?: number | null };
 type Change = { change: number | null; ratio?: number | null };
 type Graph = {
@@ -99,21 +99,22 @@ export function AiYear() {
   const unit = (plural?: boolean) => (sprint ? (plural ? "sprints" : "sprint") : plural ? "months" : "month");
   const id = filters.id;
 
-  const peopleQ = useApi("/api/uplift/year/people");
+  const level = useLevel();
+  const peopleQ = useApi("/api/uplift/year/people" + filterQuery(filters));
   const people = (peopleQ.data as { people: YearPerson[] } | undefined)?.people;
   useEffect(() => {
     if (!id && people && people.length) setParam("id", people[0].person_id);
   }, [id, people, setParam]);
 
   const detailQ = useApi(
-    id ? "/api/uplift/year/person/" + encodeURIComponent(id) + filterQuery(filters, { compare, by: sprint ? "sprint" : "" }) : null,
+    id ? "/api/uplift/year/person/" + encodeURIComponent(id) + filterQuery(filters, { compare, by: sprint ? "sprint" : "", level }) : null,
   );
   const d = detailQ.data as Detail | undefined;
   const who = d?.compare && d.compare.label !== "Everyone" ? d.compare.label : "everyone";
 
   const options = (people ?? []).map((p) => ({
     value: p.person_id,
-    label: `${p.name} · ${p.level} · ${p.ai_start ? "AI start " + p.ai_start + (p.at_data_start ? " or earlier" : "") : "AI start unknown"}`,
+    label: `${p.name} · ${p.ai_start ? "AI start " + p.ai_start + (p.at_data_start ? " or earlier" : "") : "AI start unknown"}`,
   }));
 
   function effectLine(e: Graph["effect"]): string {
@@ -137,7 +138,7 @@ export function AiYear() {
 
   let body: ReactNode;
   if (peopleQ.error) body = <Banner status="error" title={(peopleQ.error as Error).message} />;
-  else if (people && !people.length) body = <NoCohort />;
+  else if (people && !people.length) body = <NoMembers />;
   else if (!id) body = <Text color="secondary">Loading…</Text>;
   else if (detailQ.error) body = <Banner status="error" title={(detailQ.error as Error).message} />;
   else if (!d) body = <Text color="secondary">{sprint ? "Loading the year by sprint…" : "Loading the year…"}</Text>;
@@ -185,9 +186,10 @@ export function AiYear() {
   return (
     <VStack as="main" gap={3}>
       <Heading level={2}>AI Growth</Heading>
-      <Text color="secondary">Each direct report&apos;s last twelve months, split at their first Claude use, against the expectations at their level.</Text>
+      <Text color="secondary">Each team member&apos;s last twelve months, split at their first Claude use, against the expectations at the chosen level.</Text>
       <HStack gap={3} align="end" wrap="wrap">
         <Selector label="Person" options={options} value={id || undefined} onChange={(v) => setParam("id", v ?? "")} />
+        <LevelPicker />
         <Switch label="By sprint" value={sprint} onChange={(on) => setParam("by", on ? "sprint" : "")} />
       </HStack>
       <ComparePicker info={d?.compare} />

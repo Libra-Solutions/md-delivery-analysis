@@ -1,4 +1,4 @@
-"""Teams file: read and write teams, members, identity links and the AI uplift cohort.
+"""Teams file: read and write teams, members and identity links.
 
 The format is JSON (or YAML when PyYAML is installed)::
 
@@ -11,11 +11,6 @@ The format is JSON (or YAML when PyYAML is installed)::
             emails: [ann@corp.example]
             user: ann-gh                       # optional GitHub login
             accounts: {bitbucket: ["{acc}"], jira: ["acc"]}   # optional
-    cohort:                                    # optional
-      - name: Ann Example
-        emails: [ann@corp.example]
-        level: Mid
-        day0: 2026-09-19
 """
 
 from __future__ import annotations
@@ -25,7 +20,6 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from delivery_analysis.store import cohort
 from delivery_analysis.store.repo_selection import resolve as resolve_selected
 from delivery_analysis.teams.discover import unknown_repos
 from delivery_analysis.teams.reconcile import create_team, new_id
@@ -62,13 +56,6 @@ class _Team:
         self.members = members
         self.repos = repos
         self.window_days = window_days
-
-
-class _CohortEntry:
-    def __init__(self, person: _Person, level: str, day0: str) -> None:
-        self.person = person
-        self.level = level
-        self.day0 = day0
 
 
 def _check_suffix(suffix: str, label: str) -> str:
@@ -152,7 +139,7 @@ def _parse_repo(text: str, where: str) -> Repo:
     return source.strip(), repository.strip()
 
 
-def _parse(data: Dict[str, Any]) -> Tuple[List[_Team], List[_CohortEntry]]:
+def _parse(data: Dict[str, Any]) -> List[_Team]:
     teams: List[_Team] = []
     for index, raw in enumerate(data["teams"]):
         if not isinstance(raw, dict) or not str(raw.get("name") or "").strip():
@@ -164,32 +151,7 @@ def _parse(data: Dict[str, Any]) -> Tuple[List[_Team], List[_CohortEntry]]:
         if isinstance(window, bool) or not isinstance(window, int) or window < 1:
             raise TeamsFileError(f"{name}: window_days must be a whole number of days, 1 or more.")
         teams.append(_Team(name, members, repos, window))
-    entries: List[_CohortEntry] = []
-    raw_cohort = data.get("cohort") or []
-    if not isinstance(raw_cohort, list):
-        raise TeamsFileError("cohort must be a list.")
-    for index, raw in enumerate(raw_cohort):
-        where = f"cohort[{index}]"
-        if not isinstance(raw, dict):
-            raise TeamsFileError(f"{where}: each entry must be an object.")
-        name = str(raw.get("name") or "").strip()
-        emails = [email.lower() for email in _strings(raw.get("emails"))]
-        if not name and not emails:
-            raise TeamsFileError(f"{where} needs a name or emails.")
-        try:
-            person = _parse_person(raw, where)
-        except TeamsFileError:
-            if not name:
-                raise
-            person = _Person(name, [], "", {})  # a name alone is matched against existing people
-        level = str(raw.get("level") or "").strip()
-        day0 = str(raw.get("day0") or "").strip()
-        try:
-            cohort.validate(level, day0)
-        except ValueError as exc:
-            raise TeamsFileError(f"{where} ({person.name}): {exc}") from None
-        entries.append(_CohortEntry(person, level, day0))
-    return teams, entries
+    return teams  # a 'cohort' list from older files is ignored
 
 
 def _find_person(conn: sqlite3.Connection, keys: Sequence[Key]) -> Optional[str]:
@@ -278,43 +240,6 @@ def _same_repos_team(conn: sqlite3.Connection, repos: Sequence[Repo]) -> Optiona
     return None
 
 
-def _import_cohort(
-    conn: sqlite3.Connection, entries: Sequence[_CohortEntry], make_id: Callable[[], str]
-) -> List[str]:
-    lines: List[str] = []
-    imported = 0
-    for entry in entries:
-        person = entry.person
-        keys = person.keys()
-        person_id = _find_person(conn, keys)
-        if person_id is None:
-            rows = conn.execute(
-                "SELECT person_id FROM person WHERE lower(display_name) = lower(?) ORDER BY person_id",
-                (person.name,),
-            ).fetchall()
-            if len(rows) > 1:
-                lines.append(f"Cohort: {person.name!r} matches more than one person, skipped; add emails to the file")
-                continue
-            if rows:
-                person_id = rows[0]["person_id"]
-            elif keys:
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    person_id = _upsert_person(conn, person.name, keys, make_id)
-                    conn.execute("COMMIT")
-                except Exception:
-                    conn.execute("ROLLBACK")
-                    raise
-            else:
-                lines.append(f"Cohort: nobody named {person.name!r} here, skipped")
-                continue
-        cohort.set_member(conn, person_id, entry.level, entry.day0)
-        imported += 1
-    if entries:
-        lines.insert(0, f"Cohort: {imported} member(s) imported")
-    return lines
-
-
 def import_data(
     conn: sqlite3.Connection,
     data: Dict[str, Any],
@@ -322,7 +247,7 @@ def import_data(
     now: str,
     make_id: Callable[[], str] = new_id,
 ) -> List[str]:
-    teams, entries = _parse(data)  # validate the whole file before writing anything
+    teams = _parse(data)  # validate the whole file before writing anything
     lines: List[str] = []
     for team in teams:
         repo_lines: List[str] = []
@@ -348,7 +273,6 @@ def import_data(
             _import_member(conn, team_id, member, now, make_id)
         lines.append(f"Team {team.name}: {len(team.members)} member(s) imported{into}")
         lines.extend(repo_lines)
-    lines.extend(_import_cohort(conn, entries, make_id))
     return lines
 
 
@@ -403,7 +327,6 @@ def export_data(conn: sqlite3.Connection, team_name: str = "") -> Dict[str, Any]
     else:
         teams = conn.execute("SELECT team_id, name, window_days FROM team ORDER BY name").fetchall()
     out: List[Dict[str, Any]] = []
-    active_ids: set = set()
     for team in teams:
         members = conn.execute(
             "SELECT p.person_id AS pid, p.display_name AS name FROM team_member m "
@@ -411,7 +334,6 @@ def export_data(conn: sqlite3.Connection, team_name: str = "") -> Dict[str, Any]
             "WHERE m.team_id = ? AND m.status = 'active' ORDER BY lower(p.display_name)",
             (team["team_id"],),
         ).fetchall()
-        active_ids.update(member["pid"] for member in members)
         entry: Dict[str, Any] = {"name": team["name"]}
         repos = [
             _repo_text(conn, row["repository_source"], row["repository_id"])
@@ -428,16 +350,6 @@ def export_data(conn: sqlite3.Connection, team_name: str = "") -> Dict[str, Any]
         entry["members"] = [_person_entry(conn, member["pid"], member["name"]) for member in members]
         out.append(entry)
     payload: Dict[str, Any] = {"teams": out}
-    entries: List[Dict[str, Any]] = []
-    for member in cohort.list_members(conn):
-        if team_name and member["person_id"] not in active_ids:
-            continue
-        entry = _person_entry(conn, member["person_id"], member["name"])
-        entry["level"] = member["level"]
-        entry["day0"] = member["day0"]
-        entries.append(entry)
-    if entries:
-        payload["cohort"] = entries
     return payload
 
 

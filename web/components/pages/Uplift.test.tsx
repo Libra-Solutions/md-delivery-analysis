@@ -53,7 +53,7 @@ vi.mock("@/components/charts/UpliftCharts", () => ({
   UpliftChart: ({ compare, cohort, threshold }: { compare: string; cohort: unknown; threshold?: number }) => <div data-testid="chart">{"chart:" + compare + ":" + JSON.stringify(cohort) + (threshold === undefined ? "" : ":t" + threshold)}</div>,
 }));
 
-import { NoCohort, Uplift } from "./Uplift";
+import { NoMembers, Uplift } from "./Uplift";
 import { UpliftPerson } from "./UpliftPerson";
 
 beforeEach(() => { state.paths = []; state.search = ""; state.filters.id = ""; });
@@ -86,7 +86,7 @@ describe("Uplift", () => {
 
   it("uplift_person_without_id_asks_for_one", () => {
     render(<UpliftPerson />);
-    expect(screen.getByText("Choose a person from the cohort page.")).toBeInTheDocument();
+    expect(screen.getByText("Choose a person on the AI Teams page.")).toBeInTheDocument();
     expect(state.paths).not.toContain(expect.stringContaining("/api/uplift/person/"));
   });
 
@@ -101,11 +101,11 @@ describe("Uplift", () => {
   });
 });
 
-describe("NoCohort", () => {
+describe("NoMembers", () => {
   afterEach(cleanup);
-  it("points to the AI cohort editor on the Teams page", () => {
-    render(<NoCohort />);
-    expect(screen.getByText(/Nobody is in the AI cohort yet/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Teams → AI cohort" })).toHaveAttribute("href", "/teams#ai-cohort");
+  it("points to the Teams page", () => {
+    render(<NoMembers />);
+    expect(screen.getByText(/Nobody is on this team yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Teams" })).toHaveAttribute("href", "/teams");
   });
 });

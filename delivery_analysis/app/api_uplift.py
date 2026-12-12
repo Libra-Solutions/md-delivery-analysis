@@ -11,7 +11,7 @@ from delivery_analysis.app.api import _db, _fail
 from delivery_analysis.app.context import AppContext
 from delivery_analysis.metrics import ai_weekly, ai_year, coverage, explain, sprints, uplift, verdicts
 from delivery_analysis.metrics.people import People, team_scope
-from delivery_analysis.store import cohort, comparison
+from delivery_analysis.store import comparison
 
 POINTS = "story_points_done"
 GRAPH_TABLES = {
@@ -26,6 +26,7 @@ WORKED = ["prs_front_end", "prs_back_end", "prs_database", "prs_multi_layer", "r
           "inline_comments_given", "teammates_reviewed", "big_tickets"]
 THRESHOLDS = {"prs_with_tests": 0.7, "durability": 0.95, "inline_comments_given": 3}
 COMMENT_SLACK = 0.2
+LEVELS = ("Mid", "Senior")  # the expectation thresholds there are; picked on the person screens
 
 
 def _value(window: Dict[str, Any]) -> Optional[float]:
@@ -77,6 +78,13 @@ def _team_people(conn: Any, team_id: str) -> List[str]:
     return [pid for pid in team_scope(conn, team_id).members or {} if not people.is_excluded(pid)]
 
 
+def _tracked(conn: Any, team: Optional[str]) -> List[str]:
+    """Who the AI screens show: the chosen team's members, or everyone on any team when no team is chosen."""
+    if team:
+        return _team_people(conn, team)
+    return list(dict.fromkeys(pid for team_id in _team_names(conn) for pid in _team_people(conn, team_id)))
+
+
 def _in_scope(conn: Any, scope: Any) -> List[str]:
     people = People(conn)
     if scope.members is not None:
@@ -88,10 +96,20 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
     router = APIRouter(prefix="/api/uplift")
 
     def member(conn: Any, person_id: str) -> Dict[str, Any]:
-        for row in cohort.list_members(conn):
-            if row["person_id"] == person_id:
-                return row
-        raise HTTPException(status_code=404, detail=f"{ctx.clean(person_id)} is not in the cohort.")
+        """A person and their Day 0: their first Claude use, else the first day of Claude data, else today."""
+        name = People(conn).name(person_id) if conn.execute(
+            "SELECT 1 FROM person WHERE person_id = ?", (person_id,)).fetchone() else None
+        if name is None:
+            raise HTTPException(status_code=404, detail=f"No person with id {ctx.clean(person_id)}.")
+        start = ai_year.ai_start(conn, person_id) or ai_year.claude_data_start(conn) or ctx.today()
+        return {"person_id": person_id, "name": name, "day0": start.isoformat()}
+
+    def level_of(level: Optional[str]) -> str:
+        if not level:
+            return LEVELS[0]
+        if level not in LEVELS:
+            raise HTTPException(status_code=400, detail="level must be Mid or Senior.")
+        return level
 
     def scope_for(conn: Any, team: Optional[str]) -> Any:
         try:
@@ -123,9 +141,6 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
                     note = f"No comparison group is saved for {name or key}, so the whole team is used."
                 else:
                     group = saved
-            elif value == "cohort":
-                label = "My direct reports"
-                group = [row["person_id"] for row in cohort.list_members(conn)]
             elif kind == "people":
                 group = list(dict.fromkeys(part.strip() for part in key.split(",") if part.strip()))
                 if not group:
@@ -139,7 +154,7 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
                 chosen = len(group)
             else:
                 raise HTTPException(status_code=400, detail=ctx.clean(
-                    f"Unknown compare value {value!r}. Use everyone, team:<id>, group:<id>, people:<ids> or cohort."))
+                    f"Unknown compare value {value!r}. Use everyone, team:<id>, group:<id> or people:<ids>."))
         except LookupError as exc:
             raise _fail(ctx, 404, exc)
         if group is None:
@@ -173,7 +188,8 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
             scope = scope_for(conn, team)
             group, info = compare_for(conn, compare, scope)
             people = []
-            for row in cohort.list_members(conn):
+            rows = sorted((member(conn, pid) for pid in _tracked(conn, team)), key=lambda r: r["name"].lower())
+            for row in rows:
                 day0 = date.fromisoformat(row["day0"])
                 graph = uplift.person_blocks(conn, row["person_id"], scope, POINTS, day0, today, tz, group=group)
                 people.append({**row, "day_reached": (today - day0).days, "points": graph,
@@ -182,8 +198,10 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
             return {"coverage": coverage.data_coverage(conn), "compare": info, "people": people}
 
     @router.get("/person/{person_id}")
-    def person_view(person_id: str, team: Optional[str] = None, compare: Optional[str] = None) -> Dict[str, Any]:
+    def person_view(person_id: str, team: Optional[str] = None, compare: Optional[str] = None,
+                    level: Optional[str] = None) -> Dict[str, Any]:
         today, tz = ctx.today(), ctx.settings.report_tz
+        level = level_of(level)
         with _db(ctx) as conn:
             row = member(conn, person_id)
             scope = scope_for(conn, team)
@@ -217,13 +235,13 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
                 quality.append({"metric": metric, "blocks": graph, "threshold": threshold})
             verdict_rows: List[Dict[str, Any]] = [
                 {"label": w["label"],
-                 "items": verdicts.verdicts(row["level"], w["label"], _facts(by_metric, w["label"]))}
+                 "items": verdicts.verdicts(level, w["label"], _facts(by_metric, w["label"]))}
                 for w in windows if w["complete"]  # a running window would need a projection
             ]
             ai_start = day0 - timedelta(days=90)
             return {
                 "person": {"person_id": person_id, "name": row["name"]},
-                "level": row["level"], "day0": row["day0"], "day_reached": (today - day0).days,
+                "level": level, "levels": list(LEVELS), "day0": row["day0"], "day_reached": (today - day0).days,
                 "coverage": coverage.data_coverage(conn), "compare": info, "graphs": graphs,
                 "points_by_merge": blocks("points_by_merge_date"), "windows": windows,
                 "verdicts": verdict_rows, "quality": quality,
@@ -233,23 +251,26 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
             }
 
     @router.get("/year/people")
-    def year_people() -> Dict[str, Any]:
+    def year_people(team: Optional[str] = None) -> Dict[str, Any]:
         with _db(ctx) as conn:
             start_of_data = ai_year.claude_data_start(conn)
+            scope_for(conn, team)  # 404 for an unknown team
+            names = People(conn)
             people = []
-            for row in cohort.list_members(conn):
-                start = ai_year.ai_start(conn, row["person_id"])
-                people.append({"person_id": row["person_id"], "name": row["name"], "level": row["level"],
+            for pid in sorted(_tracked(conn, team), key=lambda p: (names.name(p) or "").lower()):
+                start = ai_year.ai_start(conn, pid)
+                people.append({"person_id": pid, "name": names.name(pid),
                                "ai_start": start.isoformat() if start else None,
                                "at_data_start": bool(start and start == start_of_data)})
             return {"claude_data_start": start_of_data.isoformat() if start_of_data else None, "people": people}
 
     @router.get("/year/person/{person_id}")
     def year_person(person_id: str, team: Optional[str] = None, compare: Optional[str] = None,
-                    by: str = "month") -> Dict[str, Any]:
+                    by: str = "month", level: Optional[str] = None) -> Dict[str, Any]:
         if by not in ("month", "sprint"):
             raise HTTPException(status_code=400, detail="by must be month or sprint.")
         today, tz = ctx.today(), ctx.settings.report_tz
+        level = level_of(level)
         with _db(ctx) as conn:
             row = member(conn, person_id)
             scope = scope_for(conn, team)
@@ -283,13 +304,13 @@ def build_uplift_router(ctx: AppContext) -> APIRouter:
                 notes.append(f"Their first Claude use is the first day of Claude data ({start.isoformat()}), "
                              "so they may have started earlier.")
             return {
-                "person": {"person_id": person_id, "name": row["name"]}, "level": row["level"],
+                "person": {"person_id": person_id, "name": row["name"]}, "level": level, "levels": list(LEVELS),
                 "ai_start": start.isoformat() if start else None,
                 "at_data_start": bool(start and start == start_of_data),
                 "by": by, "board": board,
                 "coverage": coverage.data_coverage(conn), "compare": info, "graphs": graphs,
                 "expectations": [] if by == "sprint" and not layout else ai_year.expectations(
-                    conn, person_id, scope, row["level"], start, today, tz, graphs[POINTS], group=group,
+                    conn, person_id, scope, level, start, today, tz, graphs[POINTS], group=group,
                     who=info["label"], first=first, unit=unit),
                 "notes": notes,
             }

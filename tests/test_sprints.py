@@ -94,11 +94,8 @@ def test_overlapping_sprints_on_one_board_do_not_double_count(conn):
 
 
 def test_year_api_by_sprint(tmp_path):
-    from delivery_analysis.store import cohort
-
     client, path, *_ = make(tmp_path)
     conn = db.connect(path)
-    cohort.set_member(conn, "p-ann", "Senior", "2026-09-19")
     conn.execute(
         "INSERT INTO token_usage (person_id, day, model, purpose, cost_usd, source, purpose_method, purpose_confidence) "
         "VALUES ('p-ann', '2026-09-20', 'm', 'unclassified', 1.0, 'claude_code', 'none', 'low')")
