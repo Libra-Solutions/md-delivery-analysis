@@ -32,6 +32,10 @@ type Unmapped = { source: string; account: string; name_hint?: string | null; ac
 type Person = { person_id: string; name: string };
 type DupPerson = { person_id: string; name: string; emails: string[]; accounts: string[]; teams: string[]; cohort: boolean };
 type DupGroup = { name: string; people: DupPerson[] };
+type MergeRow = {
+  merge_id: string; kept_id: string; kept_name: string | null; merged_id: string; merged_name: string | null;
+  merged_at: string; accounts: string[];
+};
 type Membership = { person_id: string; name: string; teams: { team_id: string; name: string }[] };
 
 function Note({ children }: { children: React.ReactNode }) {
@@ -331,6 +335,40 @@ function MergePeople() {
   );
 }
 
+/** Merges that can be undone; Unmerge brings the person back with their accounts, teams and cohort entry. */
+function MergedPeople() {
+  const merges = useApi("/api/people/merges");
+  const write = useWrite();
+  const { hidden, removeWith } = useOptimisticHide();
+  const rows = ((merges.data as { merges: MergeRow[] } | undefined)?.merges ?? []).filter((m) => !hidden.has(m.merge_id));
+
+  async function undo(m: MergeRow) {
+    if (!window.confirm(`Unmerge ${m.merged_name ?? m.merged_id} from ${m.kept_name ?? m.kept_id}?`)) return;
+    try {
+      await removeWith(m.merge_id, () => write(`/api/people/merges/${encodeURIComponent(m.merge_id)}/undo`, "POST"));
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  const columns = [
+    { key: "merged", header: "Merged person", renderCell: (m: MergeRow) => m.merged_name ?? m.merged_id },
+    { key: "into", header: "Into", renderCell: (m: MergeRow) => m.kept_name ?? m.kept_id },
+    { key: "accounts", header: "Emails and accounts moved", renderCell: (m: MergeRow) => m.accounts.join(", ") || "–" },
+    { key: "when", header: "Merged", renderCell: (m: MergeRow) => m.merged_at.slice(0, 10) },
+    { key: "undo", header: "", renderCell: (m: MergeRow) => <Button label="Unmerge" onClick={() => undo(m)} /> },
+  ];
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>Merged people</Heading>
+      <Note>Unmerge brings a person back with their emails, accounts, team places and cohort entry. Their AI and credit numbers follow at the next sync.</Note>
+      {merges.error ? <Failure error={merges.error} /> : merges.data ? (
+        <Table data={rows} columns={columns} idKey="merge_id" emptyState={<Note>No merges yet.</Note>} />
+      ) : null}
+    </VStack>
+  );
+}
+
 function WhoIsWhere() {
   const membership = useApi("/api/teams/membership");
   const people = (membership.data as { people: Membership[] } | undefined)?.people;
@@ -375,6 +413,7 @@ export function TeamsView() {
       )}
       <WhoIsWhere />
       <MergePeople />
+      <MergedPeople />
       <VStack gap={2}>
         <Heading level={3}>Unmapped accounts</Heading>
         <Note>Every committer is matched to a person automatically after each sync, but syncs never change a team. These are the accounts left (for example reviewers without commits); their activity is counted in an &quot;Unmapped&quot; row until you add them to a team.</Note>

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from delivery_analysis.store.db import remembered
 from delivery_analysis.teams.reconcile import new_id
@@ -289,20 +290,61 @@ _SUMMED = {
 }
 
 
-def merge_people(conn: sqlite3.Connection, keep: str, merge: List[str]) -> int:
+def _rows(conn: sqlite3.Connection, sql: str, *args: Any) -> List[Dict[str, Any]]:
+    return [dict(r) for r in conn.execute(sql, args)]
+
+
+def _merge_record(conn: sqlite3.Connection, keep: str, gone: str) -> Dict[str, Any]:
+    """What merging `gone` into `keep` will move, so the merge can be undone later."""
+    kept_teams = {r["team_id"] for r in conn.execute("SELECT team_id FROM team_member WHERE person_id = ?", (keep,))}
+    kept_groups = {r["team_id"] for r in conn.execute("SELECT team_id FROM comparison_member WHERE person_id = ?", (keep,))}
+    teams = _rows(conn, "SELECT team_id, status, first_seen, last_commit, pinned, manual FROM team_member WHERE person_id = ?", gone)
+    groups = _rows(conn, "SELECT team_id FROM comparison_member WHERE person_id = ?", gone)
+    cohort = _rows(conn, "SELECT level, day0 FROM cohort_member WHERE person_id = ?", gone)
+    kept_in_cohort = conn.execute("SELECT 1 FROM cohort_member WHERE person_id = ?", (keep,)).fetchone() is not None
+    person = conn.execute("SELECT display_name, team, excluded, manual FROM person WHERE person_id = ?", (gone,)).fetchone()
+    kept = conn.execute("SELECT manual FROM person WHERE person_id = ?", (keep,)).fetchone()
+    return {
+        "person": dict(person),
+        "identities": _rows(conn, "SELECT source, account_id, label, manual FROM identity WHERE person_id = ?", gone),
+        "teams": teams,
+        "teams_gained": [t["team_id"] for t in teams if t["team_id"] not in kept_teams],
+        "groups": groups,
+        "groups_gained": [g["team_id"] for g in groups if g["team_id"] not in kept_groups],
+        "cohort": cohort[0] if cohort else None,
+        "cohort_gained": bool(cohort) and not kept_in_cohort,
+        "kept_manual": kept["manual"],
+        "kept_identities": _rows(conn, "SELECT source, account_id, manual FROM identity WHERE person_id = ?", keep),
+    }
+
+
+def merge_people(
+    conn: sqlite3.Connection, keep: str, merge: List[str], now: Optional[str] = None,
+    make_id: Callable[[], str] = new_id,
+) -> int:
     """Fold each person in `merge` into `keep`: identities (pinned, so a sync never splits them again), team and
-    comparison-group places, the cohort entry, token and credit rows; then delete the merged people.
+    comparison-group places, the cohort entry, token and credit rows; then delete the merged people. Each merge
+    is recorded in person_merge so `unmerge` can undo it.
 
     Returns how many people were merged."""
+    from delivery_analysis.sync.runner import utc_now_iso  # local: avoids an import cycle
+
     others = [pid for pid in dict.fromkeys(merge)]
     if keep in others:
         raise ValueError("A person cannot be merged into themselves.")
     for pid in [keep, *others]:
         if conn.execute("SELECT 1 FROM person WHERE person_id = ?", (pid,)).fetchone() is None:
             raise LookupError(f"No person with id {pid!r}.")
+    stamp = now or utc_now_iso()
     conn.execute("BEGIN IMMEDIATE")
     try:
         for pid in others:
+            record = _merge_record(conn, keep, pid)
+            conn.execute(
+                "INSERT INTO person_merge (merge_id, kept_id, merged_id, merged_name, detail, merged_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (make_id(), keep, pid, record["person"]["display_name"], json.dumps(record), stamp),
+            )
             args = {"keep": keep, "gone": pid}
             conn.execute("UPDATE identity SET person_id = :keep, manual = 1 WHERE person_id = :gone", args)
             for table in ("team_member", "comparison_member"):
@@ -330,3 +372,83 @@ def merge_people(conn: sqlite3.Connection, keep: str, merge: List[str]) -> int:
         conn.execute("ROLLBACK")
         raise
     return len(others)
+
+
+def list_merges(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    """Merges that can still be undone, newest first."""
+    out = []
+    for row in conn.execute(
+        "SELECT m.merge_id, m.kept_id, p.display_name AS kept_name, m.merged_id, m.merged_name, m.detail, m.merged_at "
+        "FROM person_merge m LEFT JOIN person p ON p.person_id = m.kept_id "
+        "WHERE m.undone_at IS NULL ORDER BY m.merged_at DESC, m.rowid DESC"
+    ):
+        detail = json.loads(row["detail"])
+        out.append({
+            "merge_id": row["merge_id"], "kept_id": row["kept_id"], "kept_name": row["kept_name"],
+            "merged_id": row["merged_id"], "merged_name": row["merged_name"], "merged_at": row["merged_at"],
+            "accounts": [f"{i['source']}:{i['account_id']}" for i in detail["identities"]],
+        })
+    return out
+
+
+def unmerge(conn: sqlite3.Connection, merge_id: str, now: Optional[str] = None) -> str:
+    """Undo one merge: bring the merged person back (same id and name) with their identities, team and
+    comparison-group places and cohort entry, and take back what the kept person only had through the merge.
+    Token and credit numbers follow at the next sync, which rebuilds them from the identities.
+
+    Returns the restored person's id."""
+    from delivery_analysis.sync.runner import utc_now_iso
+
+    row = conn.execute(
+        "SELECT kept_id, merged_id, detail FROM person_merge WHERE merge_id = ? AND undone_at IS NULL", (merge_id,)
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"No merge {merge_id!r} to undo.")
+    keep, gone, detail = row["kept_id"], row["merged_id"], json.loads(row["detail"])
+    if conn.execute("SELECT 1 FROM person WHERE person_id = ?", (keep,)).fetchone() is None:
+        raise ValueError("The person this was merged into was merged into someone else later; unmerge that first.")
+    if conn.execute("SELECT 1 FROM person WHERE person_id = ?", (gone,)).fetchone() is not None:
+        raise ValueError(f"Person {gone!r} already exists.")
+    person = detail["person"]
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute(
+            "INSERT INTO person (person_id, display_name, team, excluded, manual) VALUES (?, ?, ?, ?, 1)",
+            (gone, person["display_name"], person.get("team"), person["excluded"]),
+        )
+        for ident in detail["identities"]:  # pinned, so a sync does not fold them back
+            conn.execute(
+                "UPDATE identity SET person_id = ?, manual = 1 WHERE source = ? AND account_id = ? AND person_id = ?",
+                (gone, ident["source"], ident["account_id"], keep),
+            )
+        for team_id in detail["teams_gained"]:
+            conn.execute("DELETE FROM team_member WHERE team_id = ? AND person_id = ?", (team_id, keep))
+        for t in detail["teams"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO team_member (team_id, person_id, status, first_seen, last_commit, pinned, manual) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (t["team_id"], gone, t["status"], t["first_seen"], t["last_commit"], t["pinned"], t["manual"]),
+            )
+        for team_id in detail["groups_gained"]:
+            conn.execute("DELETE FROM comparison_member WHERE team_id = ? AND person_id = ?", (team_id, keep))
+        for g in detail["groups"]:
+            conn.execute("INSERT OR IGNORE INTO comparison_member (team_id, person_id) VALUES (?, ?)", (g["team_id"], gone))
+        if detail["cohort"]:
+            if detail["cohort_gained"]:
+                conn.execute("DELETE FROM cohort_member WHERE person_id = ?", (keep,))
+            conn.execute(
+                "INSERT OR IGNORE INTO cohort_member (person_id, level, day0) VALUES (?, ?, ?)",
+                (gone, detail["cohort"]["level"], detail["cohort"]["day0"]),
+            )
+        for ident in detail["kept_identities"]:
+            conn.execute(
+                "UPDATE identity SET manual = ? WHERE source = ? AND account_id = ? AND person_id = ?",
+                (ident["manual"], ident["source"], ident["account_id"], keep),
+            )
+        conn.execute("UPDATE person SET manual = ? WHERE person_id = ?", (detail["kept_manual"], keep))
+        conn.execute("UPDATE person_merge SET undone_at = ? WHERE merge_id = ?", (now or utc_now_iso(), merge_id))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return gone

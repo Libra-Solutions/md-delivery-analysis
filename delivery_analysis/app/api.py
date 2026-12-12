@@ -24,8 +24,8 @@ from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
-    People, duplicate_people, map_identity, merge_people, remove_member, set_member_status, team_scope,
-    unmapped_accounts,
+    People, duplicate_people, list_merges, map_identity, merge_people, remove_member, set_member_status,
+    team_scope, unmapped_accounts, unmerge,
 )
 from delivery_analysis.metrics.person import person_detail
 from delivery_analysis.metrics.qa import qa_dashboard
@@ -392,6 +392,22 @@ def build_router(ctx: AppContext) -> APIRouter:
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
         return {"kept": body.keep, "merged": merged}
+
+    @router.get("/people/merges")
+    def people_merges() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"merges": list_merges(conn)}
+
+    @router.post("/people/merges/{merge_id}/undo")
+    def people_unmerge(merge_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                restored = unmerge(conn, merge_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+        return {"restored": restored}
 
     @router.get("/people/{person_id}")
     def person(

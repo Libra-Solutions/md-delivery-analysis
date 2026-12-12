@@ -204,3 +204,21 @@ def test_duplicates_and_merge_endpoints(tmp_path):
     assert client.get("/api/people/duplicates").json()["groups"] == []
     assert client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["gone"]}).status_code == 404
     assert client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["p-ann"]}).status_code == 400
+
+
+def test_merge_history_and_unmerge_endpoints(tmp_path):
+    client, path, *_ = make(tmp_path)
+    conn = db.connect(path)
+    conn.execute("INSERT INTO person (person_id, display_name, excluded, manual) VALUES ('p-ann2', 'Ann Example', 0, 0)")
+    conn.execute("INSERT INTO identity (source, account_id, person_id, manual) VALUES ('email', 'ann@other.example', 'p-ann2', 0)")
+    conn.commit()
+    conn.close()
+    client.post("/api/people/merge", json={"keep": "p-ann", "merge": ["p-ann2"]})
+    merges = client.get("/api/people/merges").json()["merges"]
+    assert [(m["kept_name"], m["merged_name"], m["accounts"]) for m in merges] == [
+        ("Ann Example", "Ann Example", ["email:ann@other.example"])]
+    undone = client.post(f"/api/people/merges/{merges[0]['merge_id']}/undo").json()
+    assert undone == {"restored": "p-ann2"}
+    assert client.get("/api/people/merges").json()["merges"] == []
+    assert len(client.get("/api/people/duplicates").json()["groups"]) == 1
+    assert client.post(f"/api/people/merges/{merges[0]['merge_id']}/undo").status_code == 404

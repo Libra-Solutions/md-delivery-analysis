@@ -39,6 +39,12 @@ const fixtures: Record<string, unknown> = {
       ],
     }],
   },
+  "/api/people/merges": {
+    merges: [{
+      merge_id: "g1", kept_id: "p1", kept_name: "Ann", merged_id: "x9", merged_name: "Ann B",
+      merged_at: "2026-12-12T10:00:00Z", accounts: ["email:ann@b.io"],
+    }],
+  },
   "/api/identities/unmapped": {
     unmapped: [{ source: "bitbucket", account: "acc1", name_hint: "Zed", activity: 5 }],
     people: [{ person_id: "p1", name: "Ann" }],
@@ -236,5 +242,17 @@ describe("Teams", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Ann" }));
     fireEvent.click(merge);
     await waitFor(() => expect(write).toHaveBeenCalledWith("/api/people/merge", "POST", { keep: "p1", merge: ["p5"] }));
+  });
+
+  it("merged_people_are_listed_and_can_be_unmerged", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<TeamsView />);
+    expect(screen.getByRole("heading", { name: "Merged people" })).toBeInTheDocument();
+    const row = screen.getAllByRole("row").find((r) => (r.textContent ?? "").includes("ann@b.io"));
+    expect(row?.textContent).toContain("Ann B");
+    expect(row?.textContent).toContain("2026-12-12");
+    fireEvent.click(screen.getByRole("button", { name: "Unmerge" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/people/merges/g1/undo", "POST"));
+    confirm.mockRestore();
   });
 });

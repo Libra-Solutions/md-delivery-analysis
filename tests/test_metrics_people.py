@@ -234,3 +234,39 @@ def test_merge_people_rejects_unknown_or_self_merges(conn):
         pp.merge_people(conn, "p-ann", ["nope"])
     with pytest.raises(ValueError):
         pp.merge_people(conn, "p-ann", ["p-ann"])
+
+
+def test_merges_are_listed_and_an_unmerge_restores_the_person_and_their_places(conn):
+    seed(conn)
+    _second_ann(conn)
+    before_ann_teams = {r["team_id"] for r in conn.execute("SELECT team_id FROM team_member WHERE person_id = 'p-ann'")}
+    pp.merge_people(conn, "p-ann", ["p-ann2"], now="2026-12-12T10:00:00Z")
+    merges = pp.list_merges(conn)
+    assert len(merges) == 1
+    m = merges[0]
+    assert (m["kept_id"], m["kept_name"], m["merged_id"], m["merged_name"]) == ("p-ann", "Ann Example", "p-ann2", " ann  example")
+    assert m["merged_at"] == "2026-12-12T10:00:00Z" and m["accounts"] == ["email:ann@other.example"]
+
+    pp.unmerge(conn, m["merge_id"])
+    one = lambda sql: conn.execute(sql).fetchall()  # noqa: E731
+    assert one("SELECT display_name FROM person WHERE person_id = 'p-ann2'")[0]["display_name"] == " ann  example"
+    assert one("SELECT person_id FROM identity WHERE account_id = 'ann@other.example'")[0]["person_id"] == "p-ann2"
+    assert one("SELECT person_id FROM identity WHERE account_id = 'ann@corp.example'")[0]["person_id"] == "p-ann"
+    # Ann keeps only her own teams; Ann 2 gets both of hers back, and the cohort and comparison places return.
+    assert {r["team_id"] for r in one("SELECT team_id FROM team_member WHERE person_id = 'p-ann'")} == before_ann_teams
+    assert {r["team_id"] for r in one("SELECT team_id FROM team_member WHERE person_id = 'p-ann2'")} == {"t1", "t2"}
+    assert one("SELECT person_id FROM cohort_member")[0]["person_id"] == "p-ann2"
+    assert one("SELECT person_id FROM comparison_member WHERE team_id = 't2'")[0]["person_id"] == "p-ann2"
+    assert pp.list_merges(conn) == []
+    with pytest.raises(LookupError):
+        pp.unmerge(conn, m["merge_id"])
+
+
+def test_an_unmerge_waits_until_a_later_merge_of_the_kept_person_is_undone(conn):
+    seed(conn)
+    _second_ann(conn)
+    pp.merge_people(conn, "p-ann", ["p-ann2"], now="2026-12-12T10:00:00Z")
+    pp.merge_people(conn, "p-bob", ["p-ann"], now="2026-12-12T11:00:00Z")
+    first = [m for m in pp.list_merges(conn) if m["merged_id"] == "p-ann2"][0]
+    with pytest.raises(ValueError):
+        pp.unmerge(conn, first["merge_id"])
