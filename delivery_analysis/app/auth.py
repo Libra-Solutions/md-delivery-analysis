@@ -176,10 +176,10 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         conn = _db()
         try:
             user = app_users.authenticate(conn, email, body.password)
-            if not user:
+            token = user and app_users.create_session(conn, user["email"], password_hash=user["password_hash"])
+            if not token:
                 return _deny(401, NOT_AUTHORISED, "not_authorised")
             cfg.succeeded(email)
-            token = app_users.create_session(conn, user["email"])
         finally:
             conn.close()
         response = JSONResponse({"signed_in": True, "email": user["email"], "is_admin": bool(user["is_admin"]),

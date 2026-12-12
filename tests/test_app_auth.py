@@ -284,3 +284,49 @@ def test_failures_across_all_emails_are_capped(tmp_path):
 def test_non_ascii_internal_token_is_refused_not_an_error(tmp_path):
     client = _client(_app(tmp_path, environ={"INTERNAL_API_TOKEN": "s3cret-internal"}))
     assert client.get("/api/teams", headers={"x-internal-token": "caf\u00e9".encode("utf-8")}).status_code == 401
+
+
+def _reset_during_verify(monkeypatch, tmp_path, email):
+    """Make the next password check pause while an administrator resets that person's password."""
+    real = app_users.verify_password
+    fired = []
+
+    def verify(password, stored):
+        ok = real(password, stored)
+        if not fired:
+            fired.append(True)
+            conn = connect(tmp_path / "d.sqlite")
+            try:
+                fired.append(app_users.reset_password(conn, email))
+            finally:
+                conn.close()
+        return ok
+
+    monkeypatch.setattr(app_users, "verify_password", verify)
+    return fired
+
+
+def test_login_racing_a_password_reset_gets_no_session(tmp_path, monkeypatch):
+    password = _seed(tmp_path, ALICE)
+    client = _client(_app(tmp_path))
+    _reset_during_verify(monkeypatch, tmp_path, ALICE)
+    assert _login(client, ALICE, password).status_code == 401
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM app_session").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_password_change_racing_a_reset_cannot_undo_it(tmp_path, monkeypatch):
+    password = _seed(tmp_path, ALICE)
+    fired = _reset_during_verify(monkeypatch, tmp_path, ALICE)
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        with pytest.raises(PermissionError):
+            app_users.change_password(conn, ALICE, password, "another long passphrase")
+        user = app_users.get_user(conn, ALICE)
+        assert user["must_change_password"] == 1
+        assert app_users.verify_password(fired[1], user["password_hash"])
+    finally:
+        conn.close()

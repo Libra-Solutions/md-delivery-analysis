@@ -13,6 +13,7 @@ import {
   setQueryClient,
   useVersionQuery,
 } from "@/lib/query";
+import { followSignOutElsewhere } from "@/lib/session";
 
 const BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? "dev";
 
@@ -51,6 +52,7 @@ export function Providers({ version, children }: { version: string; children: Re
     setQueryClient(client);
     return () => setQueryClient(null);
   }, [client]);
+  useEffect(() => followSignOutElsewhere(client), [client]);
   const [persister] = useState(createPersister);
 
   const inner = (

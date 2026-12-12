@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { recheckVersion, useApi, useWrite } from "@/lib/query";
 import { currentText, useSyncWatch, type RefreshState } from "@/lib/sync";
 import { useFilters, useSetParam, windowOptions } from "@/lib/filters";
-import { clearBrowserCache } from "@/lib/session";
+import { signOut as endSession } from "@/lib/session";
 import { ago } from "@/lib/format";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -58,12 +58,10 @@ export function Header() {
 
   const signOut = async () => {
     try {
-      await write("/api/auth/logout", "POST");
-    } catch {
-      // Signing out locally still helps; the server session ends on expiry.
+      await endSession(write);
+    } catch (e) {
+      setToast("Sign out failed, try again: " + (e instanceof Error ? e.message : String(e)));
     }
-    await clearBrowserCache();
-    window.location.assign("/login");
   };
 
   useEffect(() => {

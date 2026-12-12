@@ -18,7 +18,8 @@ export function safeNext(raw: string | null, origin: string = window.location.or
   }
   try {
     const url = new URL(raw, origin);
-    return url.origin === origin ? url.pathname + url.search + url.hash : "/";
+    // Normalising can turn "/a/..//evil.example" into "//evil.example", which the browser reads as another site.
+    return url.origin === origin && !url.pathname.startsWith("//") ? url.pathname + url.search + url.hash : "/";
   } catch {
     return "/";
   }
