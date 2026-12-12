@@ -87,10 +87,13 @@ def add_user(conn: sqlite3.Connection, email: str, *, is_admin: bool = False, no
     if get_user(conn, email):
         raise ValueError(f"{email} is already allowed.")
     password = one_time_password()
-    conn.execute(
-        "INSERT INTO app_user (email, password_hash, is_admin, must_change_password, created_at) VALUES (?, ?, ?, 1, ?)",
-        (email, hash_password(password), 1 if is_admin else 0, _iso(_now(now))),
-    )
+    try:
+        conn.execute(
+            "INSERT INTO app_user (email, password_hash, is_admin, must_change_password, created_at) VALUES (?, ?, ?, 1, ?)",
+            (email, hash_password(password), 1 if is_admin else 0, _iso(_now(now))),
+        )
+    except sqlite3.IntegrityError:  # a parallel add of the same address got in after the check above
+        raise ValueError(f"{email} is already allowed.") from None
     return password
 
 

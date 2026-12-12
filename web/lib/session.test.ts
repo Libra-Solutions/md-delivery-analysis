@@ -5,7 +5,7 @@ const clear = vi.fn();
 vi.mock("idb-keyval", () => ({ clear: () => clear() }));
 
 import { setQueryClient } from "@/lib/query";
-import { followSignOutElsewhere, signOut } from "./session";
+import { followSignOutElsewhere, leaveIfSignedOut, signOut } from "./session";
 
 const assign = vi.fn();
 let client: QueryClient;
@@ -54,5 +54,29 @@ describe("signOut", () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe("leaveIfSignedOut", () => {
+  const at = (pathname: string, search = "") =>
+    Object.defineProperty(window, "location", { value: { assign, pathname, search }, writable: true });
+
+  it("an_ended_session_clears_data_and_goes_to_sign_in", async () => {
+    at("/people", "?team=t1");
+    expect(await leaveIfSignedOut({ login_required: true, signed_in: false }, client)).toBe(true);
+    expect(client.getQueryData(["/api/people"])).toBeUndefined();
+    expect(clear).toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith("/login?next=%2Fpeople%3Fteam%3Dt1");
+  });
+
+  it("stays_when_signed_in_when_login_is_off_or_on_the_sign_in_page", async () => {
+    at("/people");
+    expect(await leaveIfSignedOut({ login_required: true, signed_in: true }, client)).toBe(false);
+    expect(await leaveIfSignedOut({ login_required: false, signed_in: false }, client)).toBe(false);
+    expect(await leaveIfSignedOut(undefined, client)).toBe(false);
+    at("/login");
+    expect(await leaveIfSignedOut({ login_required: true, signed_in: false }, client)).toBe(false);
+    expect(client.getQueryData(["/api/people"])).toEqual({ people: ["someone"] });
+    expect(assign).not.toHaveBeenCalled();
   });
 });

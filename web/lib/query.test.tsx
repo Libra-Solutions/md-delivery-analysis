@@ -75,6 +75,15 @@ describe("query hooks", () => {
     await waitFor(() => expect(result.current.data).toEqual({ path: "/api/teams", version: "v1" }));
   });
 
+  it("live_queries_survive_version_cleanup", () => {
+    const client = makeQueryClient();
+    client.setQueryData(["live", "/api/auth/me"], { signed_in: true });
+    client.setQueryData(["old", "/api/teams"], { stale: true });
+    dropStaleQueries(client, "v1");
+    expect(client.getQueryData(["live", "/api/auth/me"])).toEqual({ signed_in: true });
+    expect(client.getQueryData(["old", "/api/teams"])).toBeUndefined();
+  });
+
   it("null_path_does_not_fetch", async () => {
     const client = makeQueryClient();
     const { result } = renderHook(() => useApi(null), { wrapper: wrapperFor(client) });

@@ -246,7 +246,7 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
             raise HTTPException(400, "The administrator account is managed from the command line.")
         return target
 
-    @router.post("/admin/users/{email}/reset")
+    @router.post("/admin/users/{email:path}/reset")  # :path, as an address may contain "/"
     def reset(email: str, request: Request) -> Dict[str, Any]:
         conn = _db()
         try:
@@ -257,7 +257,7 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         cfg.succeeded(target["email"])  # a reset also lifts a sign-in lock
         return {"email": target["email"], "password": password}
 
-    @router.delete("/admin/users/{email}")
+    @router.delete("/admin/users/{email:path}")
     def remove(email: str, request: Request) -> Dict[str, Any]:
         conn = _db()
         try:

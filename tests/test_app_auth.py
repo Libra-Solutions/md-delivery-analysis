@@ -330,3 +330,24 @@ def test_password_change_racing_a_reset_cannot_undo_it(tmp_path, monkeypatch):
         assert app_users.verify_password(fired[1], user["password_hash"])
     finally:
         conn.close()
+
+
+def test_an_email_with_a_slash_can_be_reset_and_removed(tmp_path):
+    _seed(tmp_path, ADMIN, is_admin=True)
+    admin = _client(_app(tmp_path))
+    _login(admin, ADMIN, NEW_PASSWORD)
+    assert admin.post("/api/admin/users", json={"email": "dev/ops@corp.example"}).status_code == 200
+    assert admin.post("/api/admin/users/dev%2Fops%40corp.example/reset").status_code == 200
+    assert admin.delete("/api/admin/users/dev%2Fops%40corp.example").status_code == 200
+    assert "dev/ops@corp.example" not in {u["email"] for u in admin.get("/api/admin/users").json()["users"]}
+
+
+def test_a_duplicate_add_that_slips_past_the_check_is_still_a_value_error(tmp_path, monkeypatch):
+    _seed(tmp_path, ALICE)
+    monkeypatch.setattr(app_users, "get_user", lambda conn, email: None)  # as if a parallel add won the race
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        with pytest.raises(ValueError, match="already allowed"):
+            app_users.add_user(conn, ALICE)
+    finally:
+        conn.close()

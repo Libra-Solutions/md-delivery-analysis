@@ -39,6 +39,20 @@ export async function signOut(write: (path: string, method: string) => Promise<u
   window.location.assign("/login");
 }
 
+type SessionState = { login_required?: boolean; signed_in?: boolean };
+
+/**
+ * When login is required but this browser no longer has a session (it expired, or an administrator reset or removed
+ * the person), forget the cached data and go to sign-in. Returns whether it left.
+ */
+export async function leaveIfSignedOut(me: SessionState | undefined, client: QueryClient): Promise<boolean> {
+  if (!me?.login_required || me.signed_in || window.location.pathname === "/login") return false;
+  const here = window.location.pathname + window.location.search;
+  await forget(client);
+  window.location.assign("/login?next=" + encodeURIComponent(here));
+  return true;
+}
+
 /** When another tab signs out, forget this tab's data too and go to sign-in. Returns the unsubscribe. */
 export function followSignOutElsewhere(client: QueryClient): () => void {
   if (typeof BroadcastChannel === "undefined") return () => {};
