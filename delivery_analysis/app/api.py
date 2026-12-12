@@ -24,7 +24,8 @@ from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
-    People, map_identity, set_member_status, team_scope, unmapped_accounts,
+    People, duplicate_people, list_merges, map_identity, merge_people, remove_member, set_member_status,
+    team_scope, unmapped_accounts, unmerge,
 )
 from delivery_analysis.metrics.person import person_detail
 from delivery_analysis.metrics.qa import qa_dashboard
@@ -34,14 +35,14 @@ from delivery_analysis.metrics.weekly_points import weekly_points
 from delivery_analysis.metrics.tickets import ticket_costs
 from delivery_analysis.metrics.window import ISO_Z, Window, make_window
 from delivery_analysis.settings import CONFIG_VARS, CREDENTIAL_VARS, credential_status
-from delivery_analysis.store import cohort, comparison, project_selection
+from delivery_analysis.store import comparison, project_selection
 from delivery_analysis.store.db import connect
 from delivery_analysis.store.repo_selection import (
     add_repo, detail_progress, list_selected, remove_repo, resolve as resolve_selected,
 )
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.sync.runner import utc_now_iso
-from delivery_analysis.teams.reconcile import create_team, reconcile_team
+from delivery_analysis.teams.reconcile import create_team, delete_team
 from delivery_analysis.teams.yaml_io import TeamsFileError, export_data, import_data, load_text
 
 PLANNED_SOURCES = ("bitbucket", "jira", "claude_code_analytics", "confluence")
@@ -69,6 +70,11 @@ class IdentityIn(BaseModel):
     team_id: Optional[str] = None
 
 
+class MergeIn(BaseModel):
+    keep: str
+    merge: List[str]
+
+
 class RepoIn(BaseModel):
     repo: str
 
@@ -86,11 +92,6 @@ class StatusIn(BaseModel):
 class TeamsFileIn(BaseModel):
     filename: str
     content: str
-
-
-class CohortIn(BaseModel):
-    level: str
-    day0: str
 
 
 MAX_TEAMS_FILE = 5_000_000
@@ -209,6 +210,23 @@ def build_router(ctx: AppContext) -> APIRouter:
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
+    @router.get("/teams/membership")
+    def teams_membership() -> Dict[str, Any]:
+        """Every visible person with the teams they are on (an empty list when on none)."""
+        with _db(ctx) as conn:
+            people: Dict[str, Dict[str, Any]] = {}
+            for row in conn.execute(
+                "SELECT person_id, display_name FROM person WHERE excluded = 0 ORDER BY display_name COLLATE NOCASE"
+            ):
+                people[row["person_id"]] = {"person_id": row["person_id"], "name": row["display_name"], "teams": []}
+            for row in conn.execute(
+                "SELECT m.person_id, t.team_id, t.name FROM team_member m JOIN team t ON t.team_id = m.team_id "
+                "WHERE m.status != 'excluded' ORDER BY t.name COLLATE NOCASE"
+            ):
+                if row["person_id"] in people:
+                    people[row["person_id"]]["teams"].append({"team_id": row["team_id"], "name": row["name"]})
+            return {"people": list(people.values())}
+
     @router.get("/teams/{team_id}")
     def team(team_id: str) -> Dict[str, Any]:
         with _db(ctx) as conn:
@@ -256,7 +274,9 @@ def build_router(ctx: AppContext) -> APIRouter:
     def sources() -> Dict[str, Any]:
         configured = [connector.name for connector in build_connectors(ctx.settings, ctx.environ, ctx.transport)]
         with _db(ctx) as conn:
-            labels = {row["repository_id"]: f"{row['workspace']}/{row['slug']}" for row in list_selected(conn)}
+            selected_repos = list_selected(conn)
+            projects = project_selection.list_projects(conn)
+            labels = {row["repository_id"]: f"{row['workspace']}/{row['slug']}" for row in selected_repos}
             rows = [{
                 "connector": state["connector"],
                 "scope": state["scope"],
@@ -277,6 +297,18 @@ def build_router(ctx: AppContext) -> APIRouter:
                     "label": labels.get(current["scope"], current["scope"]), "status": "never",
                     "last_run": None, "error": None, "failed": False, "age_minutes": None,
                     "syncing": True, "queued": False,
+                })
+                known.add((current["connector"], current["scope"]))
+        # Newly selected repositories and Jira projects that have never synced: show them at once, not after
+        # their first turn.
+        selected = [(row["source"], row["repository_id"]) for row in selected_repos] + [
+            (row["source"], row["project_key"]) for row in projects]
+        for connector, scope in selected:
+            if connector in configured and (connector, scope) not in known:
+                rows.append({
+                    "connector": connector, "scope": scope, "label": labels.get(scope, scope), "status": "never",
+                    "last_run": None, "error": None, "failed": False, "age_minutes": None,
+                    **_activity(ctx, connector, scope),
                 })
         return {
             "sources": rows,
@@ -353,6 +385,38 @@ def build_router(ctx: AppContext) -> APIRouter:
                 rows = [{"person_id": person, "name": people.name(person), "status": status}
                         for person, status in scope.members.items()]
             return {"people": sorted(rows, key=lambda row: row["name"].lower())}
+
+    @router.get("/people/duplicates")
+    def people_duplicates() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"groups": duplicate_people(conn)}
+
+    @router.post("/people/merge")
+    def people_merge(body: MergeIn) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                merged = merge_people(conn, body.keep, body.merge)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+        return {"kept": body.keep, "merged": merged}
+
+    @router.get("/people/merges")
+    def people_merges() -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            return {"merges": list_merges(conn)}
+
+    @router.post("/people/merges/{merge_id}/undo")
+    def people_unmerge(merge_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                restored = unmerge(conn, merge_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+        return {"restored": restored}
 
     @router.get("/people/{person_id}")
     def person(
@@ -504,9 +568,21 @@ def build_router(ctx: AppContext) -> APIRouter:
                     raise ValueError("A team needs a name.")
                 now = utc_now_iso()
                 team_id = create_team(conn, body.name.strip(), repos, body.window_days, now=now)
-                return {"team_id": team_id, "summary": reconcile_team(conn, team_id, now).summary()}
+                return {
+                    "team_id": team_id,
+                    "summary": f"Team {body.name.strip()} created. Add people to it below.",
+                }
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
+
+    @router.delete("/teams/{team_id}")
+    def remove_team(team_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                name = delete_team(conn, team_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+        return {"deleted": team_id, "name": name}
 
     @router.get("/teams/{team_id}/comparison")
     def comparison_group(team_id: str) -> Dict[str, Any]:
@@ -540,6 +616,15 @@ def build_router(ctx: AppContext) -> APIRouter:
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
         return {"team_id": team_id, "person_id": person_id, "status": body.status}
+
+    @router.delete("/teams/{team_id}/members/{person_id}")
+    def unmember(team_id: str, person_id: str) -> Dict[str, Any]:
+        with _db(ctx) as conn:
+            try:
+                remove_member(conn, team_id, person_id)
+            except LookupError as exc:
+                raise _fail(ctx, 404, exc)
+        return {"team_id": team_id, "person_id": person_id, "removed": True}
 
     @router.post("/identities")
     def map_account(body: IdentityIn) -> Dict[str, Any]:
@@ -670,30 +755,6 @@ def build_router(ctx: AppContext) -> APIRouter:
                 return {"lines": [ctx.clean(line) for line in import_data(conn, data, [], utc_now_iso())]}
             except (TeamsFileError, ValueError, LookupError) as exc:
                 raise _fail(ctx, 400, exc)
-
-    @router.get("/cohort")
-    def cohort_list() -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            return {"members": cohort.list_members(conn), "levels": list(cohort.LEVELS)}
-
-    @router.put("/cohort/{person_id}")
-    def cohort_set(person_id: str, body: CohortIn) -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            try:
-                cohort.set_member(conn, person_id, body.level, body.day0)
-            except LookupError as exc:
-                raise _fail(ctx, 404, exc)
-            except ValueError as exc:
-                raise _fail(ctx, 400, exc)
-            return next(row for row in cohort.list_members(conn) if row["person_id"] == person_id)
-
-    @router.delete("/cohort/{person_id}")
-    def cohort_remove(person_id: str) -> Dict[str, Any]:
-        with _db(ctx) as conn:
-            removed = cohort.remove_member(conn, person_id)
-        if not removed:
-            raise HTTPException(status_code=404, detail="That person is not in the cohort.")
-        return {"removed": True}
 
     @router.post("/refresh")
     def refresh(body: RefreshIn) -> Dict[str, Any]:

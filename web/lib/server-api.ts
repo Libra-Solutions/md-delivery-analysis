@@ -44,6 +44,11 @@ async function currentVersion(): Promise<string> {
   return value;
 }
 
+/** Drop the remembered data version so the next cached read re-checks it upstream (after a write or version read). */
+export function forgetVersion(): void {
+  store().version = null;
+}
+
 /**
  * GET `path` from the API through the version-keyed cache. Only 200 responses are kept; concurrent
  * requests for the same version and path share one upstream call.

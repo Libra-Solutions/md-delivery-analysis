@@ -9,7 +9,7 @@ vi.mock("@/lib/filters", () => ({
   filterQuery: (f: { team?: string }) => (f.team ? `?team=${f.team}` : ""),
 }));
 
-import { Nav } from "./Nav";
+import { Nav, TopBar } from "./Nav";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -39,11 +39,21 @@ describe("Nav", () => {
     expect(a.getAttribute("aria-current")).toBe("page");
   });
 
-  it("eleven_links_in_order", () => {
+  it("analytics_links_in_the_side_nav_and_setup_links_in_the_top_nav", () => {
     render(<Nav />);
     expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "Dashboard", "People", "AI uplift", "AI year", "Rankings", "QA", "Ask",
-      "Selection", "Teams", "Sources", "Settings",
+      "Dashboard", "People", "AI Teams", "AI Growth", "Rankings", "QA",
     ]);
+    expect(screen.queryByRole("link", { name: "Ask" })).toBeNull();
+  });
+
+  it("setup_links_sit_in_the_top_nav_keep_the_query_and_mark_the_current_page", () => {
+    team = "core";
+    pathname = "/teams";
+    render(<TopBar />);
+    const links = screen.getAllByRole("link");
+    expect(links.map((a) => a.textContent)).toEqual(["Selection", "Teams", "Sources", "Settings"]);
+    for (const a of links) expect(a.getAttribute("href")).toMatch(/\?team=core$/);
+    expect(screen.getByRole("link", { name: "Teams" }).getAttribute("aria-current")).toBe("page");
   });
 });

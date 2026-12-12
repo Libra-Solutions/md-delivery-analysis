@@ -6,7 +6,7 @@ import { VStack } from "@astryxdesign/core/Stack";
 import { themes, defaultThemeSlug } from "@/astryx-themes";
 import { Providers } from "@/components/Providers";
 import { Header } from "@/components/Header";
-import { Nav } from "@/components/Nav";
+import { Nav, TopBar } from "@/components/Nav";
 import { serverApi } from "@/lib/server-api";
 
 export const metadata = { title: "Delivery Analytics" };
@@ -28,7 +28,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <body>
         <Providers version={version}>
           <Theme theme={themes[defaultThemeSlug]}>
-            <AppShell sideNav={<Nav />} contentPadding={4}>
+            <AppShell topNav={<TopBar />} sideNav={<Nav />} contentPadding={4}>
               <VStack gap={4}>
                 <Header />
                 {children}

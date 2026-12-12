@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 const state = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock("@/lib/query", () => ({
   useApi: (path: string | null) => {
     state.paths.push(path);
     if (path === "/api/uplift/compare-options") {
-      return { data: { options: [{ value: "everyone", label: "Everyone", size: 9 }, { value: "people:", label: "Custom people…" }] } };
+      return { data: { options: [{ value: "everyone", label: "Everyone", size: 9 }, { value: "team:a", label: "Alpha", size: 3 }] } };
     }
     if (path && path.startsWith("/api/uplift/cohort")) return { data: cohort };
     if (path && path.startsWith("/api/uplift/person/")) return { data: detail };
@@ -53,7 +53,7 @@ vi.mock("@/components/charts/UpliftCharts", () => ({
   UpliftChart: ({ compare, cohort, threshold }: { compare: string; cohort: unknown; threshold?: number }) => <div data-testid="chart">{"chart:" + compare + ":" + JSON.stringify(cohort) + (threshold === undefined ? "" : ":t" + threshold)}</div>,
 }));
 
-import { Uplift } from "./Uplift";
+import { NoMembers, Uplift } from "./Uplift";
 import { UpliftPerson } from "./UpliftPerson";
 
 beforeEach(() => { state.paths = []; state.search = ""; state.filters.id = ""; });
@@ -86,7 +86,26 @@ describe("Uplift", () => {
 
   it("uplift_person_without_id_asks_for_one", () => {
     render(<UpliftPerson />);
-    expect(screen.getByText("Choose a person from the cohort page.")).toBeInTheDocument();
+    expect(screen.getByText("Choose a person on the AI Teams page.")).toBeInTheDocument();
     expect(state.paths).not.toContain(expect.stringContaining("/api/uplift/person/"));
+  });
+
+  it("compare_offers_everyone_and_the_teams_and_picking_one_sets_the_url", async () => {
+    state.setParam.mockClear();
+    render(<Uplift />);
+    fireEvent.click(screen.getByRole("combobox", { name: /Compare against/ }));
+    const names = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(names).toEqual(["Everyone (9)", "Alpha (3)"]);
+    fireEvent.click(screen.getByRole("option", { name: "Alpha (3)" }));
+    expect(state.setParam).toHaveBeenCalledWith("compare", "team:a");
+  });
+});
+
+describe("NoMembers", () => {
+  afterEach(cleanup);
+  it("points to the Teams page", () => {
+    render(<NoMembers />);
+    expect(screen.getByText(/Nobody is on this team yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Teams" })).toHaveAttribute("href", "/teams");
   });
 });

@@ -11,6 +11,7 @@ import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useApi, useWrite, recheckVersion } from "@/lib/query";
+import { useOptimisticHide } from "@/lib/optimistic";
 import { ago } from "@/lib/format";
 import { currentText, useSyncWatch, type Activity, type RefreshState } from "@/lib/sync";
 
@@ -73,7 +74,8 @@ export function SelectionView() {
   const [text, setText] = useState("");
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
-  const list = (repos.data as { repos: Repo[] } | undefined)?.repos;
+  const { hidden, removeWith } = useOptimisticHide();
+  const list = (repos.data as { repos: Repo[] } | undefined)?.repos?.filter((r) => !hidden.has(r.repository_id));
 
   async function add() {
     const value = text.trim();
@@ -95,7 +97,7 @@ export function SelectionView() {
   async function remove(r: Repo) {
     if (!window.confirm(`Stop syncing ${r.workspace}/${r.slug}? Stored data is kept.`)) return;
     try {
-      await write("/api/repos/" + encodeURIComponent(r.repository_id), "DELETE");
+      await removeWith(r.repository_id, () => write("/api/repos/" + encodeURIComponent(r.repository_id), "DELETE"));
     } catch (e) {
       window.alert((e as Error).message);
     }
@@ -239,7 +241,8 @@ export function JiraProjects() {
   const [failed, setFailed] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const list = (projects.data as { projects: Project[] } | undefined)?.projects;
+  const { hidden, removeWith } = useOptimisticHide();
+  const list = (projects.data as { projects: Project[] } | undefined)?.projects?.filter((p) => !hidden.has(p.project_key));
 
   async function add() {
     const value = text.trim();
@@ -269,7 +272,7 @@ export function JiraProjects() {
   async function remove(p: Project) {
     if (!window.confirm(`Stop syncing ${p.project_key}? Stored data is kept.`)) return;
     try {
-      await write("/api/projects/" + encodeURIComponent(p.project_key), "DELETE");
+      await removeWith(p.project_key, () => write("/api/projects/" + encodeURIComponent(p.project_key), "DELETE"));
       if (open === p.project_key) setOpen(null);
     } catch (e) {
       window.alert((e as Error).message);
@@ -495,17 +498,6 @@ export function SettingsView() {
       ) : null}
       <Note>
         Change these in .env and restart the app. Jira projects, their story points field and status mapping are set on the Selection page.
-      </Note>
-    </VStack>
-  );
-}
-
-export function AskView() {
-  return (
-    <VStack gap={3}>
-      <Heading level={2}>Ask</Heading>
-      <Note>
-        Ask questions about the data in plain language. This arrives with the MCP and Ask spec: Claude will answer using the same metrics as these screens and show the query it used.
       </Note>
     </VStack>
   );

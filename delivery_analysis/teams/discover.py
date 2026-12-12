@@ -47,7 +47,27 @@ def discover_people(
         "AND author_email IS NOT NULL AND TRIM(author_email) != ''",
         params + [since],
     ).fetchall()
+    return _activities(rows)
 
+
+def discover_unmapped_committers(conn: sqlite3.Connection) -> List[EmailActivity]:
+    """Commits in any repository, at any date, whose email or account is not mapped to a person, one entry per email.
+
+    A commit needs an email to be grouped; it is picked when that email has no person yet or when its
+    account (if it has one) has no person yet."""
+    rows = conn.execute(
+        "SELECT c.source, c.author_email, c.author_name, c.author_account, c.committed_at FROM vcs_commit c "
+        "WHERE c.author_email IS NOT NULL AND TRIM(c.author_email) != '' "
+        "AND (NOT EXISTS (SELECT 1 FROM identity i WHERE i.source = 'email' "
+        "AND i.account_id = LOWER(TRIM(c.author_email)) AND i.person_id IS NOT NULL) "
+        "OR (c.author_account IS NOT NULL AND c.author_account != '' "
+        "AND NOT EXISTS (SELECT 1 FROM identity i WHERE i.source = c.source "
+        "AND i.account_id = c.author_account AND i.person_id IS NOT NULL)))"
+    ).fetchall()
+    return _activities(rows)
+
+
+def _activities(rows: Sequence[sqlite3.Row]) -> List[EmailActivity]:
     found: Dict[str, Dict[str, object]] = {}
     for row in rows:
         email = row["author_email"].strip().lower()

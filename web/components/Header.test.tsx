@@ -119,4 +119,15 @@ describe("Header", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Refresh failed: nope")).toBeInTheDocument();
   });
+  it("a_team_in_the_url_that_no_longer_exists_is_cleared", () => {
+    state.filters.team = "gone";
+    render(<Header />);
+    expect(state.setParam).toHaveBeenCalledWith("team", "");
+  });
+
+  it("a_known_team_in_the_url_is_kept", () => {
+    state.filters.team = "t1";
+    render(<Header />);
+    expect(state.setParam).not.toHaveBeenCalledWith("team", "");
+  });
 });

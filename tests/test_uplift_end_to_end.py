@@ -9,7 +9,7 @@ from metrics_seed import REPO, TZ, commit, pr, put
 from delivery_analysis.app.refresh import RefreshWorker
 from delivery_analysis.app.server import create_app
 from delivery_analysis.settings import Settings
-from delivery_analysis.store import cohort, db
+from delivery_analysis.store import db
 
 # 2026-10-25 12:00 in New York: Day 36 for a Day 0 of 2026-09-19, so Days 1-30 is a complete window.
 CLOCK = lambda: datetime(2026, 10, 25, 16, 0, tzinfo=timezone.utc)  # noqa: E731
@@ -43,7 +43,11 @@ def client(tmp_path):
     conn = db.connect(path)
     db.migrate(conn)
     _seed_after_day0(conn)
-    cohort.set_member(conn, PERSON, "Mid", DAY0)
+    # Day 0 is the first Claude use
+    conn.execute("INSERT INTO token_usage (person_id, day, model, purpose, cost_usd, total_tokens, source, "
+                 "purpose_method, purpose_confidence) VALUES (?, ?, 'm', 'ask', 1.0, 10, 'api', 'rule', 'high')",
+                 (PERSON, DAY0))
+    conn.commit()
     conn.close()
     app = create_app(
         path, settings=Settings(db_path=path), environ={}, worker=RefreshWorker(lambda source, full: "ok"),
@@ -78,11 +82,10 @@ def test_end_to_end(client):
     assert person["graphs"]["story_points_done"]["blocks"]["blocks"]
 
 
-def test_cohort_lists_member(client):
-    body = client.get("/api/uplift/cohort")
+def test_team_members_are_listed_from_their_first_claude_use(client):
+    body = client.get("/api/uplift/cohort", params={"team": "t1"})
     assert body.status_code == 200
-    people = body.json()["people"]
-    assert [(p["person_id"], p["level"], p["day0"], p["day_reached"]) for p in people] == [
-        (PERSON, "Mid", DAY0, 36)
-    ]
-    assert client.get("/api/uplift/person/p-bob").status_code == 404
+    people = {p["person_id"]: p for p in body.json()["people"]}
+    assert set(people) == {PERSON, "p-bob"}
+    assert (people[PERSON]["day0"], people[PERSON]["day_reached"]) == (DAY0, 36)
+    assert client.get("/api/uplift/person/p-nobody").status_code == 404
