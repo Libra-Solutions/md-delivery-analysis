@@ -54,6 +54,29 @@ describe("api proxy", () => {
     expect(calls[0]).toEqual({ url: "http://127.0.0.1:8001/api/teams", method: "POST", origin: "http://localhost:8000" });
   });
 
+  it("hop_by_hop_headers_are_not_forwarded_and_a_bodyless_delete_sends_no_body", async () => {
+    // Azure's front end adds Transfer-Encoding to a DELETE; undici's fetch rejects that header ("invalid
+    // transfer-encoding header"), so deleting a team failed with a 500 before it reached FastAPI.
+    let seen: { headers: Headers; body: unknown } | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      seen = { headers: new Headers(init?.headers), body: init?.body };
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const res = await handleApi(req("/api/teams/t1", {
+      method: "DELETE",
+      headers: {
+        origin: "http://localhost:8000", "transfer-encoding": "chunked", te: "trailers",
+        "keep-alive": "timeout=5", upgrade: "h2c", trailer: "x", "proxy-connection": "keep-alive",
+      },
+    }));
+    expect(res.status).toBe(200);
+    for (const name of ["transfer-encoding", "te", "keep-alive", "upgrade", "trailer", "proxy-connection"]) {
+      expect(seen!.headers.has(name)).toBe(false);
+    }
+    expect(seen!.headers.get("origin")).toBe("http://localhost:8000");
+    expect(seen!.body).toBeUndefined();
+  });
+
   describe("version freshness after writes", () => {
     const setup = () => {
       let version = "v1";

@@ -6,7 +6,12 @@ import { apiOrigin, cachedGet, forgetVersion } from "@/lib/server-api";
 /** Reads that report live progress, so they must never be served from the cache. */
 const LIVE = new Set(["/api/version", "/api/sources", "/api/repos", "/api/projects", "/api/health"]);
 
-const DROP_REQUEST = ["host", "connection", "content-length", "accept-encoding"];
+// Hop-by-hop headers belong to the browser's connection, not ours; undici's fetch rejects some of them outright
+// (Azure's front end adds Transfer-Encoding to a DELETE, which failed with "invalid transfer-encoding header").
+const DROP_REQUEST = [
+  "host", "connection", "content-length", "accept-encoding",
+  "transfer-encoding", "te", "trailer", "keep-alive", "upgrade", "proxy-connection", "expect",
+];
 const DROP_RESPONSE = ["content-length", "content-encoding", "transfer-encoding", "connection"];
 
 export function isCacheable(method: string, pathname: string): boolean {
@@ -16,11 +21,11 @@ export function isCacheable(method: string, pathname: string): boolean {
 async function pass(req: NextRequest, target: string): Promise<Response> {
   const headers = new Headers(req.headers);
   for (const name of DROP_REQUEST) headers.delete(name);
-  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  const raw = req.method !== "GET" && req.method !== "HEAD" ? await req.arrayBuffer() : null;
   const res = await fetch(apiOrigin() + target, {
     method: req.method,
     headers,
-    body: hasBody ? await req.arrayBuffer() : undefined,
+    body: raw && raw.byteLength ? raw : undefined,
     cache: "no-store",
     redirect: "manual",
   });
