@@ -70,6 +70,14 @@ export function isLivePath(path: string | null): boolean {
   return path !== null && (path.startsWith("/api/auth/") || path.startsWith("/api/admin/"));
 }
 
+/** Fetch `path` into the cache under the current data version (after a write, before navigating to what it created). */
+export async function loadFresh(path: string): Promise<void> {
+  const client = activeClient;
+  const version = client?.getQueryData<string>([VERSION_KEY]);
+  if (!client || !version) return;
+  await client.fetchQuery({ queryKey: [version, path], queryFn: () => api(path), staleTime: Infinity });
+}
+
 export function useApi(path: string | null): UseQueryResult<unknown> {
   const version = useDataVersion();
   const client = useQueryClient();
@@ -82,6 +90,9 @@ export function useApi(path: string | null): UseQueryResult<unknown> {
       staleTime: live ? 0 : Infinity,
       gcTime: live ? 0 : SEVEN_DAYS,
       refetchOnMount: live ? "always" : undefined,
+      // After a write the version changes; keep showing this path's data until the new version's arrives,
+      // so a write refreshes in place instead of blanking the page. Another path never borrows it.
+      placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === path ? previous : undefined),
     },
     client,
   );

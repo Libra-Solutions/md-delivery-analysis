@@ -145,3 +145,14 @@ def test_the_credit_note_names_claude_evidence_pull_requests_and_assignees(conn)
         "1 of 2 completed issue(s) were credited by Claude-era evidence, 0 to the authors of their linked "
         "pull requests and 1 to the assignee because no pull request is linked."
     )
+
+
+def test_completed_issues_reads_the_counted_issues_once_per_connection_across_windows(conn):
+    seed_impact(conn)
+    first = [r["source_id"] for r in cr.completed_issues(conn, WINDOW)]
+    reads = []
+    conn.set_trace_callback(lambda sql: reads.append(sql) if "counts_for_impact" in sql else None)
+    for _ in range(5):
+        assert [r["source_id"] for r in cr.completed_issues(conn, WINDOW)] == first
+    conn.set_trace_callback(None)
+    assert reads == []  # the per-connection memo answers every window after the first read

@@ -107,12 +107,10 @@ def test_ai_start_is_the_first_day_with_cost(tmp_path):
 
 
 def test_year_api_real_layer(tmp_path):
-    from delivery_analysis.store import cohort, db
+    from delivery_analysis.store import db
 
     client, path, *_ = make(tmp_path)
     conn = db.connect(path)
-    cohort.set_member(conn, "p-ann", "Senior", "2026-09-19")
-    cohort.set_member(conn, "p-bob", "Mid", "2026-09-19")
     _claude(conn, "p-ann", "2026-08-04", 1.5)
     conn.close()
 
@@ -121,7 +119,7 @@ def test_year_api_real_layer(tmp_path):
     assert by_id["p-ann"]["ai_start"] == "2026-08-04" and by_id["p-ann"]["at_data_start"] is True
     assert by_id["p-bob"]["ai_start"] is None
 
-    body = client.get("/api/uplift/year/person/p-ann", params={"compare": "team:t1"})
+    body = client.get("/api/uplift/year/person/p-ann", params={"compare": "team:t1", "level": "Senior"})
     assert body.status_code == 200, body.text
     data = body.json()
     assert data["compare"]["size"] == 2 and data["level"] == "Senior"

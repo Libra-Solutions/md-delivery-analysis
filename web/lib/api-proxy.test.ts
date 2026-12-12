@@ -85,4 +85,56 @@ describe("api proxy", () => {
       { url: "http://127.0.0.1:8001/api/metrics/x", method: "GET", origin: null },
     ]);
   });
+
+  it("hop_by_hop_headers_are_not_forwarded_and_a_bodyless_delete_sends_no_body", async () => {
+    // Azure's front end adds Transfer-Encoding to a DELETE; undici's fetch rejects that header ("invalid
+    // transfer-encoding header"), so deleting a team failed with a 500 before it reached FastAPI.
+    let seen: { headers: Headers; body: unknown } | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      seen = { headers: new Headers(init?.headers), body: init?.body };
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const res = await handleApi(req("/api/teams/t1", {
+      method: "DELETE",
+      headers: {
+        origin: "http://localhost:8000", "transfer-encoding": "chunked", te: "trailers",
+        "keep-alive": "timeout=5", upgrade: "h2c", trailer: "x", "proxy-connection": "keep-alive",
+      },
+    }));
+    expect(res.status).toBe(200);
+    for (const name of ["transfer-encoding", "te", "keep-alive", "upgrade", "trailer", "proxy-connection"]) {
+      expect(seen!.headers.has(name)).toBe(false);
+    }
+    expect(seen!.headers.get("origin")).toBe("http://localhost:8000");
+    expect(seen!.body).toBeUndefined();
+  });
+
+  describe("version freshness after writes", () => {
+    const setup = () => {
+      let version = "v1";
+      let teams = ["a"];
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET", origin: null });
+        if (init?.method === "POST") { version = "v2"; teams = ["a", "b"]; }
+        const body = url.endsWith("/api/version") ? { version } : { teams };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      }));
+    };
+
+    it("read_after_a_write_sees_the_new_data_within_the_version_ttl", async () => {
+      setup();
+      expect((await (await handleApi(req("/api/teams"))).json()).teams).toEqual(["a"]);
+      await handleApi(req("/api/teams", { method: "POST", body: "{}" }));
+      expect((await (await handleApi(req("/api/teams"))).json()).teams).toEqual(["a", "b"]);
+    });
+
+    it("version_pass_through_makes_the_next_read_recheck_the_version", async () => {
+      setup();
+      await handleApi(req("/api/teams"));
+      const before = upstream("/api/version");
+      await handleApi(req("/api/version"));
+      await handleApi(req("/api/teams"));
+      expect(upstream("/api/version")).toBe(before + 2);
+    });
+  });
 });

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { VStack } from "@astryxdesign/core/Stack";
 import { Header } from "@/components/Header";
-import { Nav } from "@/components/Nav";
+import { Nav, TopBar } from "@/components/Nav";
 
 export const BARE_PATHS = ["/login", "/account/password", "/denied"];
 
@@ -23,7 +23,7 @@ export function Chrome({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <AppShell sideNav={<Nav />} contentPadding={4}>
+    <AppShell topNav={<TopBar />} sideNav={<Nav />} contentPadding={4}>
       <VStack gap={4}>
         <Header />
         {children}
