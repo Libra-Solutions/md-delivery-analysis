@@ -221,3 +221,16 @@ def test_bootstrap_settings_win_over_the_printed_first_admin(tmp_path, capsys):
     c = _client(create_app(tmp_path / "b.sqlite", environ=ENV, login_required=True))
     assert "one-time password" not in capsys.readouterr().out
     assert _login(c, ADMIN).json()["role"] == "admin"
+
+
+def test_put_role_returns_404_when_the_user_vanishes_mid_request(app, monkeypatch):
+    c = _client(app)
+    _login(c, ADMIN)
+    assert c.post("/api/admin/users", json={"email": "gone@corp.example"}).status_code == 200
+
+    def removed_meanwhile(conn, email, role):
+        raise LookupError("No such user.")
+
+    monkeypatch.setattr(app_users, "set_role", removed_meanwhile)
+    r = c.put("/api/admin/users/gone@corp.example/role", json={"role": "viewer_qa"})
+    assert r.status_code == 404

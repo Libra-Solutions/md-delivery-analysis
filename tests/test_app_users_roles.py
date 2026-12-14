@@ -73,6 +73,7 @@ def test_role_check_constraint(conn):
 
 
 def test_set_role_syncs_is_admin(conn):
+    app_users.add_user(conn, "keeper@corp.example", role="admin")
     app_users.add_user(conn, "a@corp.example")
     app_users.set_role(conn, "a@corp.example", "admin")
     assert _role(conn, "a@corp.example")["is_admin"] == 1
@@ -164,3 +165,13 @@ def test_bootstrap_short_password_creates_and_warns(conn, caplog):
     assert _role(conn, "boss@corp.example")["role"] == "admin"
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert len(warned) == 1 and "admin" not in warned[0].replace("administrator", "")
+
+
+def test_set_role_keeps_one_admin(conn):
+    app_users.add_user(conn, "a@corp.example", role="admin")
+    app_users.add_user(conn, "b@corp.example", role="admin")
+    app_users.set_role(conn, "a@corp.example", "viewer_all")
+    with pytest.raises(ValueError, match="administrator must remain"):
+        app_users.set_role(conn, "b@corp.example", "viewer_all")  # the other half of a mutual demotion
+    assert _role(conn, "b@corp.example")["role"] == "admin"
+    app_users.set_role(conn, "b@corp.example", "admin")  # a no-op promotion is still allowed

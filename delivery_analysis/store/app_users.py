@@ -123,12 +123,19 @@ def add_user(
 def set_role(conn: sqlite3.Connection, email: str, role: str) -> None:
     """Change a person's role, keeping is_admin equal to (role == 'admin')."""
     _check_role(role)
+    email = (email or "").strip().lower()
+    # One statement, so two admins demoting each other at once cannot leave no admin at all.
     cur = conn.execute(
-        "UPDATE app_user SET role = ?, is_admin = ? WHERE email = ?",
-        (role, 1 if role == "admin" else 0, (email or "").strip().lower()),
+        "UPDATE app_user SET role = ?, is_admin = ? WHERE email = ? AND ("
+        " ? = 'admin' OR NOT (is_admin = 1 OR role = 'admin') OR EXISTS ("
+        "  SELECT 1 FROM app_user AS other WHERE other.email <> app_user.email"
+        "  AND (other.is_admin = 1 OR other.role = 'admin')))",
+        (role, 1 if role == "admin" else 0, email, role),
     )
     if cur.rowcount == 0:
-        raise LookupError("No such user.")
+        if get_user(conn, email) is None:
+            raise LookupError("No such user.")
+        raise ValueError("At least one administrator must remain.")
 
 
 def ensure_bootstrap_admin(conn: sqlite3.Connection, environ: Mapping[str, str]) -> bool:

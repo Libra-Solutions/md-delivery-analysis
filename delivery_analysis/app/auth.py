@@ -310,6 +310,8 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
                 raise HTTPException(400, "You cannot change your own role.")
             try:
                 app_users.set_role(conn, target["email"], body.role)
+            except LookupError:  # removed by another admin since the lookup above
+                raise HTTPException(404, "No such user.")
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
         finally:
