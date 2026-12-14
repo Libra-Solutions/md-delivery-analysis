@@ -192,7 +192,7 @@ More in [docs/](docs/README.md) and [AGENTS.md](AGENTS.md).
 
 The hosted app asks everyone to sign in with an email and password, and only people on its allowlist can use it. Login is on whenever `PUBLIC_HOSTS` is set; on a laptop (no `PUBLIC_HOSTS`) the app stays open on localhost as before.
 
-- **First administrator.** Open the container console (in Azure, SSH from the App Service blade) and run `delivery-analysis users add you@company.com --admin`. It prints a one-time password; sign in with it and choose your own (at least 12 characters).
+- **First administrator.** On its first start with login on, the app creates `admin@localhost` with a one-time password and prints it to the console log (in Azure, `AppServiceConsoleLogs` in Log Analytics: search for `Created the administrator`). Sign in with it and choose your own password (at least 12 characters). It is printed only while no administrator exists. Or, from the container console, run `delivery-analysis users add you@company.com --admin`.
 - **Everyone else.** The administrator adds people on the **Users** page (`/admin/users`). Each new person gets a one-time password, shown once, to pass on; they choose their own at first sign-in. **Reset** gives a new one-time password and signs the person out; **Remove** takes them off the list and signs them out at once. Emails are compared case-insensitively.
 - Anyone else sees "Wrong email or password, or this email is not authorised". A signed-in person who is not the administrator sees a "Not authorised" page on `/admin/*`, and every `/api/*` call is refused by FastAPI itself (401 signed out, 403 not allowed), not only hidden in the pages.
 - From the console: `delivery-analysis users list`, `users reset EMAIL`, `users remove EMAIL`.

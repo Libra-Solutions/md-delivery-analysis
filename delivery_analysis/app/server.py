@@ -18,6 +18,7 @@ from delivery_analysis.app.context import AppContext, _utc_now
 from delivery_analysis.app.version import data_version
 from delivery_analysis.app.refresh import RefreshWorker, isolated_sync_runner, sync_runner
 from delivery_analysis.settings import Settings, redact, secret_values
+from delivery_analysis.store import app_users
 from delivery_analysis.store.db import connect, current_version, migrate
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.store.upsert import unmapped_identities
@@ -31,6 +32,26 @@ def _host_name(value: str) -> str:
     if value.startswith("["):
         return value[1:].split("]", 1)[0]
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+FIRST_ADMIN_EMAIL = "admin@localhost"
+
+
+def _first_admin(conn: Any, login_required: bool) -> None:
+    """With login on and no administrator yet, create admin@localhost and print its one-time password to the log.
+
+    The host's console log (Log Analytics in Azure) is readable only by those who run the app, so this needs no
+    console access or setting; the password must be changed at first sign-in.
+    """
+    if not login_required:
+        return
+    password = app_users.ensure_first_admin(conn, FIRST_ADMIN_EMAIL)
+    if password:
+        print(
+            f"Created the administrator {FIRST_ADMIN_EMAIL} with one-time password {password} "
+            "(choose a new one at first sign-in).",
+            flush=True,
+        )
 
 
 def create_app(
@@ -97,6 +118,7 @@ def create_app(
     setup = connect(path)
     try:
         migrate(setup)
+        _first_admin(setup, auth.login_required)
     finally:
         setup.close()
 
