@@ -2,10 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const write = vi.fn();
-const clear = vi.fn();
+const signOut = vi.fn();
 let role: string | undefined;
 vi.mock("@/lib/query", () => ({ useWrite: () => write, useApi: () => ({ data: { role } }) }));
-vi.mock("@/lib/session", () => ({ clearBrowserCache: () => clear() }));
+vi.mock("@/lib/session", () => ({ signOut: (w: unknown) => signOut(w) }));
 
 import { DeniedView } from "./Denied";
 
@@ -14,7 +14,8 @@ afterEach(cleanup);
 beforeEach(() => {
   role = undefined;
   write.mockReset();
-  write.mockResolvedValue({});
+  signOut.mockReset();
+  signOut.mockResolvedValue(undefined);
   assign.mockReset();
   Object.defineProperty(window, "location", { value: { assign }, writable: true });
 });
@@ -40,11 +41,18 @@ describe("Denied", () => {
     expect(screen.getByRole("link").textContent).toBe("Back to the dashboard");
   });
 
-  it("sign_out_clears_and_redirects", async () => {
+  it("sign_out_ends_the_session", async () => {
     render(<DeniedView />);
     fireEvent.click(screen.getByText("Sign out"));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("/login"));
-    expect(write).toHaveBeenCalledWith("/api/auth/logout", "POST");
-    expect(clear).toHaveBeenCalled();
+    await waitFor(() => expect(signOut).toHaveBeenCalledWith(write));
+  });
+
+  it("failed_sign_out_is_shown_and_can_be_retried", async () => {
+    signOut.mockRejectedValueOnce(new Error("Server unavailable"));
+    render(<DeniedView />);
+    fireEvent.click(screen.getByText("Sign out"));
+    await screen.findByText("Sign out failed, try again: Server unavailable");
+    fireEvent.click(screen.getByText("Sign out"));
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
   });
 });

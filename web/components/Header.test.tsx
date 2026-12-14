@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   refetch: vi.fn(),
   write: vi.fn(),
   recheck: vi.fn(),
+  signOut: vi.fn(),
+  me: {} as unknown,
   setParam: vi.fn(),
   filters: { team: "", window: "", from: "", to: "", metric: "", inactive: "", id: "" } as Record<string, string>,
 }));
@@ -15,7 +17,9 @@ vi.mock("@/lib/query", () => ({
   useApi: (path: string) =>
     path === "/api/teams"
       ? { data: { teams: [{ team_id: "t1", name: "Team One" }] } }
-      : { data: state.sources, refetch: state.refetch },
+      : path === "/api/auth/me"
+        ? { data: state.me }
+        : { data: state.sources, refetch: state.refetch },
   useWrite: () => state.write,
   recheckVersion: state.recheck,
 }));
@@ -24,6 +28,7 @@ vi.mock("@/lib/filters", () => ({
   useSetParam: () => state.setParam,
   windowOptions: () => [["", "Team default"], ["30d", "Last 30 days"], ["custom", "Custom dates"]],
 }));
+vi.mock("@/lib/session", () => ({ signOut: (w: unknown) => state.signOut(w) }));
 vi.mock("@/lib/format", () => ({ ago: (iso: string | null) => (iso ? "5 min ago" : "never") }));
 
 import { Header } from "./Header";
@@ -133,8 +138,21 @@ describe("Header", () => {
 });
 
 describe("Header sign out", () => {
+  afterEach(() => {
+    state.me = {};
+  });
+
   it("hidden_when_not_signed_in", () => {
     render(<Header />);
     expect(screen.queryByText("Sign out")).toBeNull();
+  });
+
+  it("failed_sign_out_is_shown_and_sign_out_stays", async () => {
+    state.me = { signed_in: true, email: "a@corp.example" };
+    state.signOut.mockRejectedValueOnce(new Error("Server unavailable"));
+    render(<Header />);
+    fireEvent.click(screen.getByText("Sign out"));
+    expect(await screen.findByText("Sign out failed, try again: Server unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Sign out")).toBeInTheDocument();
   });
 });

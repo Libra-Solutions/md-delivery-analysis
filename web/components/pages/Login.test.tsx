@@ -80,5 +80,6 @@ describe("Login", () => {
     expect(safeNext("/\n/evil.example")).toBe("/");
     expect(safeNext("/\r/evil.example")).toBe("/");
     expect(safeNext("/\\evil.example")).toBe("/");
+    expect(safeNext("/a/..//evil.example")).toBe("/");
   });
 });

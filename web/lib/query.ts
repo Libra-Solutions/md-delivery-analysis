@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 export const VERSION_KEY = "__version";
 export const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 export const VERSION_POLL_MS = 60_000;
+/** First key of queries that are never cached or tied to a data version (sign-in state, the user list). */
+export const LIVE_KEY = "live";
 
 /** Version known at render time (set by the layout through Providers). */
 export const VersionContext = createContext<string>("");
@@ -15,6 +17,11 @@ let activeClient: QueryClient | null = null;
 
 export function setQueryClient(client: QueryClient | null): void {
   activeClient = client;
+}
+
+/** The QueryClient the page reads from, once Providers has mounted. */
+export function getQueryClient(): QueryClient | null {
+  return activeClient;
 }
 
 export function makeQueryClient(): QueryClient {
@@ -31,7 +38,7 @@ async function fetchVersion(): Promise<string> {
 /** Remove every cached API query that belongs to a version other than `version`. */
 export function dropStaleQueries(client: QueryClient, version: string): void {
   client.removeQueries({
-    predicate: (q) => q.queryKey[0] !== VERSION_KEY && q.queryKey[0] !== version,
+    predicate: (q) => q.queryKey[0] !== VERSION_KEY && q.queryKey[0] !== LIVE_KEY && q.queryKey[0] !== version,
   });
 }
 
@@ -84,7 +91,7 @@ export function useApi(path: string | null): UseQueryResult<unknown> {
   const live = isLivePath(path);
   return useQuery(
     {
-      queryKey: live ? ["live", path] : [version, path],
+      queryKey: live ? [LIVE_KEY, path] : [version, path],
       queryFn: () => api(path as string),
       enabled: path !== null && (live || version !== ""),
       staleTime: live ? 0 : Infinity,
