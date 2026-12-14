@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -349,5 +350,44 @@ def test_a_duplicate_add_that_slips_past_the_check_is_still_a_value_error(tmp_pa
     try:
         with pytest.raises(ValueError, match="already allowed"):
             app_users.add_user(conn, ALICE)
+    finally:
+        conn.close()
+
+
+
+def _printed_password(out):
+    return re.search(r"one-time password (\S+) ", out).group(1)
+
+
+def test_first_start_with_login_creates_an_admin_and_prints_its_one_time_password(tmp_path, capsys):
+    client = _client(_app(tmp_path))
+    password = _printed_password(capsys.readouterr().out)
+    r = _login(client, "admin@localhost", password)
+    assert r.status_code == 200 and r.json()["is_admin"] and r.json()["must_change_password"]
+    assert client.post("/api/auth/password", json={"current_password": password, "new_password": NEW_PASSWORD}).status_code == 200
+    # A restart must not create another password or undo the change.
+    again = _client(_app(tmp_path))
+    assert "one-time password" not in capsys.readouterr().out
+    assert _login(again, "admin@localhost", NEW_PASSWORD).status_code == 200
+
+
+def test_no_first_admin_once_an_admin_exists(tmp_path, capsys):
+    _seed(tmp_path, ADMIN, is_admin=True)
+    capsys.readouterr()
+    _app(tmp_path)
+    assert "one-time password" not in capsys.readouterr().out
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        assert [u["email"] for u in app_users.list_users(conn)] == [ADMIN]
+    finally:
+        conn.close()
+
+
+def test_no_first_admin_without_login(tmp_path, capsys):
+    _app(tmp_path, login_required=False)
+    assert "one-time password" not in capsys.readouterr().out
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        assert app_users.list_users(conn) == []
     finally:
         conn.close()

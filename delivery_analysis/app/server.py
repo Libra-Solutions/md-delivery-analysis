@@ -34,6 +34,26 @@ def _host_name(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
+FIRST_ADMIN_EMAIL = "admin@localhost"
+
+
+def _first_admin(conn: Any, login_required: bool) -> None:
+    """With login on and no administrator yet, create admin@localhost and print its one-time password to the log.
+
+    The host's console log (Log Analytics in Azure) is readable only by those who run the app, so this needs no
+    console access or setting; the password must be changed at first sign-in.
+    """
+    if not login_required:
+        return
+    password = app_users.ensure_first_admin(conn, FIRST_ADMIN_EMAIL)
+    if password:
+        print(
+            f"Created the administrator {FIRST_ADMIN_EMAIL} with one-time password {password} "
+            "(choose a new one at first sign-in).",
+            flush=True,
+        )
+
+
 def create_app(
     db_path: Union[str, Path],
     *,
@@ -98,7 +118,9 @@ def create_app(
     setup = connect(path)
     try:
         migrate(setup)
+        # BOOTSTRAP_ADMIN_* (when set) names the first admin; otherwise admin@localhost gets a printed one-time password.
         app_users.ensure_bootstrap_admin(setup, env)
+        _first_admin(setup, auth.login_required)
     finally:
         setup.close()
 

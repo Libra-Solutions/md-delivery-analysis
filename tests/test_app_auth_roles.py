@@ -206,3 +206,18 @@ def test_head_on_get_only_and_bypass_helpers():
     assert not auth.qa_api_allowed("GET", "//api/qa")
     assert not auth.qa_api_allowed("GET", "/api/QA")
     assert not auth.qa_api_allowed("GET", "/api/qa/../admin/users")  # dot segments are refused outright
+
+
+def test_printed_first_admin_has_the_admin_role(tmp_path, capsys):
+    # PR #11's admin@localhost fallback must be a real admin under roles (role column, not only is_admin).
+    import re
+    c = _client(create_app(tmp_path / "f.sqlite", environ={"INTERNAL_API_TOKEN": "tok-for-test"}, login_required=True))
+    password = re.search(r"one-time password (\S+) ", capsys.readouterr().out).group(1)
+    r = _login(c, "admin@localhost", password)
+    assert r.json()["role"] == "admin" and r.json()["is_admin"] is True
+
+
+def test_bootstrap_settings_win_over_the_printed_first_admin(tmp_path, capsys):
+    c = _client(create_app(tmp_path / "b.sqlite", environ=ENV, login_required=True))
+    assert "one-time password" not in capsys.readouterr().out
+    assert _login(c, ADMIN).json()["role"] == "admin"
