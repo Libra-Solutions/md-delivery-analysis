@@ -117,19 +117,18 @@ def reset_password(conn: sqlite3.Connection, email: str) -> str:
     return password
 
 
-def ensure_first_admin(conn: sqlite3.Connection, email: str, password: str, *, now: Optional[datetime] = None) -> bool:
-    """Create the administrator with `password` (to be changed at first sign-in) when there is none yet.
+def ensure_first_admin(conn: sqlite3.Connection, email: str, *, now: Optional[datetime] = None) -> Optional[str]:
+    """Create the administrator with a random one-time password when there is none yet, and return that password.
 
-    Does nothing once any administrator exists, so a password left in the settings cannot undo a later change.
-    Returns whether it created one. Raises ValueError for a bad email or a password under the minimum length.
+    Returns None once any administrator exists, so a restart never replaces a password already chosen.
     """
     email = normalise_email(email)
-    check_new_password(password)
+    password = one_time_password()
     conn.execute("BEGIN IMMEDIATE")
     try:
         if conn.execute("SELECT 1 FROM app_user WHERE is_admin = 1").fetchone():
             conn.execute("ROLLBACK")
-            return False
+            return None
         conn.execute("DELETE FROM app_session WHERE email = ?", (email,))
         conn.execute(
             "INSERT INTO app_user (email, password_hash, is_admin, must_change_password, created_at) VALUES (?, ?, 1, 1, ?) "
@@ -140,7 +139,7 @@ def ensure_first_admin(conn: sqlite3.Connection, email: str, password: str, *, n
     except Exception:
         conn.execute("ROLLBACK")
         raise
-    return True
+    return password
 
 
 def remove_user(conn: sqlite3.Connection, email: str) -> bool:

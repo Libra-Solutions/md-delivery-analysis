@@ -192,7 +192,7 @@ More in [docs/](docs/README.md) and [AGENTS.md](AGENTS.md).
 
 The hosted app asks everyone to sign in with an email and password, and only people on its allowlist can use it. Login is on whenever `PUBLIC_HOSTS` is set; on a laptop (no `PUBLIC_HOSTS`) the app stays open on localhost as before.
 
-- **First administrator.** Set the app setting `ADMIN_PASSWORD` to a one-time password of at least 12 characters (and optionally `ADMIN_EMAIL`, default `admin@localhost`). At start, if there is no administrator yet, the app creates one with that email and password. Sign in with them and choose your own password; the setting is ignored once an administrator exists, so you can delete it afterwards. Or, from the container console, run `delivery-analysis users add you@company.com --admin`, which prints a one-time password.
+- **First administrator.** On its first start with login on, the app creates `admin@localhost` with a one-time password and prints it to the console log (in Azure, `AppServiceConsoleLogs` in Log Analytics: search for `Created the administrator`). Sign in with it and choose your own password (at least 12 characters). It is printed only while no administrator exists. Or, from the container console, run `delivery-analysis users add you@company.com --admin`.
 - **Everyone else.** The administrator adds people on the **Users** page (`/admin/users`). Each new person gets a one-time password, shown once, to pass on; they choose their own at first sign-in. **Reset** gives a new one-time password and signs the person out; **Remove** takes them off the list and signs them out at once. Emails are compared case-insensitively.
 - Anyone else sees "Wrong email or password, or this email is not authorised". A signed-in person who is not the administrator sees a "Not authorised" page on `/admin/*`, and every `/api/*` call is refused by FastAPI itself (401 signed out, 403 not allowed), not only hidden in the pages.
 - From the console: `delivery-analysis users list`, `users reset EMAIL`, `users remove EMAIL`.
@@ -207,7 +207,6 @@ The hosted app asks everyone to sign in with an email and password, and only peo
 | `WEBSITES_PORT` | `8000` |
 | `WEBSITES_ENABLE_APP_SERVICE_STORAGE` | `true`, so the database survives restarts |
 | `ATLASSIAN`, `ATLASSIAN_EMAIL`, `JIRA_BASE_URL`, `BITBUCKET`, `BITBUCKET_WORKSPACE`, `ANTHROPIC`, `ANTHROPIC_ADMIN` | As in `.env.example`, ideally Key Vault references |
-| `ADMIN_PASSWORD`, `ADMIN_EMAIL` | Optional. Creates the first administrator at start when there is none (see above); ignored afterwards |
 | `LOGIN_REQUIRED` | Optional. `1` forces the sign-in on (also on a laptop), `0` turns it off. Default: on when `PUBLIC_HOSTS` is set |
 | `LOG_LEVEL` | Optional. `INFO` (default) logs each refresh, each repository or project synced with its counts, Bitbucket budget use and rate-limit waits; `DEBUG` adds per-batch detail. Credential values are replaced with `***` |
 
