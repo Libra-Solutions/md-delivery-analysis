@@ -13,7 +13,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useWrite } from "@/lib/query";
 
 const HERO_WORDS = ["velocity", "quality", "clarity"];
-const ROTATE_MS = 2600;
+const ROTATE_MS = 2000; // two steps = 4 s, under the 5 s WCAG 2.2.2 limit
 
 type LoginResult = { must_change_password?: boolean };
 
@@ -95,12 +95,22 @@ export function LoginView() {
   );
 }
 
-/** The changing word in the headline: orange, and still when the visitor prefers reduced motion. */
+/**
+ * The changing word in the headline, in orange. It steps through HERO_WORDS once and stops on the last word, all
+ * within 5 seconds, so it needs no pause control (WCAG 2.2.2). Still from the start when the visitor prefers
+ * reduced motion.
+ */
 function RotatingWord() {
   const [index, setIndex] = useState(0);
   useEffect(() => {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => setIndex((i) => (i + 1) % HERO_WORDS.length), ROTATE_MS);
+    const timer = window.setInterval(() => {
+      setIndex((i) => {
+        const next = Math.min(i + 1, HERO_WORDS.length - 1);
+        if (next === HERO_WORDS.length - 1) window.clearInterval(timer);
+        return next;
+      });
+    }, ROTATE_MS);
     return () => window.clearInterval(timer);
   }, []);
   return <Text type="inherit" color="inherit" style={{ color: "var(--color-text-orange)" }}>{HERO_WORDS[index]}</Text>;

@@ -62,12 +62,18 @@ describe("Login", () => {
     vi.useRealTimers();
   });
 
-  it("headline_word_rotates_without_reduced_motion", () => {
+  it("headline_word_rotates_once_and_stops_within_5s", () => {
     vi.useFakeTimers();
     window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
     render(<LoginView />);
-    act(() => { vi.advanceTimersByTime(2700); });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delivery you can see in quality");
+    const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+    act(() => { vi.advanceTimersByTime(2100); });
+    expect(heading()).toBe("Delivery you can see in quality");
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(heading()).toBe("Delivery you can see in clarity"); // last word reached at 4 s (WCAG 2.2.2: under 5 s)
+    act(() => { vi.advanceTimersByTime(30000); });
+    expect(heading()).toBe("Delivery you can see in clarity"); // and it stays there
+    expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
   });
 

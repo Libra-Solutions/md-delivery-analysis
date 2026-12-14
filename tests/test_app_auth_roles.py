@@ -139,6 +139,15 @@ def test_put_role(app):
     assert q.get("/api/auth/me").json()["is_admin"] is True
 
 
+def test_put_role_for_an_email_with_a_slash(app):
+    # Addresses may contain "/" (reset and remove already handle it); the role route must too.
+    a = _admin(app)
+    q = _as(app, "dev/ops@corp.example", "viewer_qa")
+    r = a.put("/api/admin/users/dev%2Fops%40corp.example/role", json={"role": "viewer_all"})
+    assert r.status_code == 200
+    assert q.get("/api/auth/me").json()["role"] == "viewer_all"
+
+
 def test_bootstrap_on_build(tmp_path):
     short = create_app(tmp_path / "s.sqlite", environ={**ENV, "BOOTSTRAP_ADMIN_PASSWORD": "admin"}, login_required=True)
     c = _client(short)

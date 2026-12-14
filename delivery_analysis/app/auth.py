@@ -298,7 +298,7 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
             conn.close()
         return {"removed": target["email"]}
 
-    @router.put("/admin/users/{email}/role")
+    @router.put("/admin/users/{email:path}/role")  # :path, as an address may contain "/"
     def set_role(email: str, body: RoleBody, request: Request) -> Dict[str, Any]:
         conn = _db()
         try:
