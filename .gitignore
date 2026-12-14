@@ -42,3 +42,7 @@ web/.next/
 web/next-env.d.ts
 *.sqlite
 .claude/
+
+# Astryx theme editor preview pages (generated)
+web/themes/*/sheet*.html
+web/themes/*/preview.html

@@ -36,13 +36,26 @@ function useLinkTarget(): { path: string; query: string } {
   return { path: usePathname() ?? "/", query: filterQuery(useFilters()) };
 }
 
+type Me = { is_admin?: boolean; role?: string | null } | undefined;
+
+function useMe(): Me {
+  return useApi("/api/auth/me").data as Me;
+}
+
+/** A viewer_qa account sees only QA and Selection; filtered at render, the link lists stay whole. */
+const isQaOnly = (me: Me) => me?.role === "viewer_qa";
+/** Users is for role admin, or an older `me` without a role and with is_admin. */
+const canSeeUsers = (me: Me) => me?.role === "admin" || (me?.role == null && !!me?.is_admin);
+
 /** Side nav: the analytics pages. */
 export function Nav() {
   const { path, query } = useLinkTarget();
+  const me = useMe();
+  const links = isQaOnly(me) ? MAIN_LINKS.filter((l) => l.href === "/qa") : MAIN_LINKS;
   return (
     <SideNav>
       <SideNavSection title="Analytics" isHeaderHidden>
-        {MAIN_LINKS.map((it) => (
+        {links.map((it) => (
           <SideNavItem key={it.href} as={NextLink} label={it.label} href={`${it.href}${query}`} isSelected={isActive(it.href, path)} />
         ))}
       </SideNavSection>
@@ -53,8 +66,10 @@ export function Nav() {
 /** Top bar: the app name and the setup pages (plus Users for admins). */
 export function TopBar() {
   const { path, query } = useLinkTarget();
-  const me = useApi("/api/auth/me").data as { is_admin?: boolean } | undefined;
-  const links = me?.is_admin ? [...SETUP_LINKS, ADMIN_LINK] : SETUP_LINKS;
+  const me = useMe();
+  const qa = isQaOnly(me);
+  const setup = qa ? SETUP_LINKS.filter((l) => l.href === "/selection") : SETUP_LINKS;
+  const links = !qa && canSeeUsers(me) ? [...setup, ADMIN_LINK] : setup;
   return (
     <TopNav
       label="Setup"

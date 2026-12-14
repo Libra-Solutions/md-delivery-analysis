@@ -20,11 +20,13 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
   } catch {
     return isApi ? json(503, "The API is not answering.", "unavailable") : new NextResponse("The API is not answering.", { status: 503 });
   }
-  const verdict = decide(me, pathname);
+  const verdict = decide(me, pathname, req.method);
   const to = (path: string) => NextResponse.redirect(new URL(path, req.url));
   switch (verdict.kind) {
     case "allow":
       return NextResponse.next();
+    case "redirect":
+      return to(verdict.to);
     case "home":
       return to("/");
     case "sign_in":
@@ -32,7 +34,12 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     case "change_password":
       return isApi ? json(403, "Change your password first.", "password_change_required") : to("/account/password");
     case "not_authorised":
-      return isApi ? json(403, "You are not authorised to manage users.", "not_authorised") : to("/denied");
+      return isApi
+        ? json(
+            403,
+            pathname.startsWith("/api/admin/") ? "You are not authorised to manage users." : "You are not authorised to view this.",
+            "not_authorised",
+          ) : to("/denied");
   }
 }
 

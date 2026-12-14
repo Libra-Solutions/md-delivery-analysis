@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const write = vi.fn();
@@ -42,6 +42,39 @@ describe("Login", () => {
     fill();
     await screen.findByText("Wrong email or password");
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("brand_panel_is_hidden_and_labelled_sample", () => {
+    const { container } = render(<LoginView />);
+    const panel = container.querySelector('[aria-hidden="true"]');
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain("Sample");
+    expect(panel?.querySelector("input, button")).toBeNull();
+  });
+
+  it("headline_word_stays_still_with_reduced_motion", () => {
+    vi.useFakeTimers();
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    render(<LoginView />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delivery you can see in velocity");
+    act(() => { vi.advanceTimersByTime(10000); });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delivery you can see in velocity");
+    vi.useRealTimers();
+  });
+
+  it("headline_word_rotates_once_and_stops_within_5s", () => {
+    vi.useFakeTimers();
+    window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    render(<LoginView />);
+    const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+    act(() => { vi.advanceTimersByTime(2100); });
+    expect(heading()).toBe("Delivery you can see in quality");
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(heading()).toBe("Delivery you can see in clarity"); // last word reached at 4 s (WCAG 2.2.2: under 5 s)
+    act(() => { vi.advanceTimersByTime(30000); });
+    expect(heading()).toBe("Delivery you can see in clarity"); // and it stays there
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
   });
 
   it("safeNext_rejects_offsite", () => {

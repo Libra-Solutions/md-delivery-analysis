@@ -118,6 +118,8 @@ def create_app(
     setup = connect(path)
     try:
         migrate(setup)
+        # BOOTSTRAP_ADMIN_* (when set) names the first admin; otherwise admin@localhost gets a printed one-time password.
+        app_users.ensure_bootstrap_admin(setup, env)
         _first_admin(setup, auth.login_required)
     finally:
         setup.close()

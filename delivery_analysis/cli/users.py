@@ -1,6 +1,6 @@
 """`delivery-analysis users`: manage who may sign in to the web app from the command line.
 
-The administrator is created here (`users add EMAIL --admin`); the admin screen in the app manages everyone else.
+The administrator is created here (`users add EMAIL --admin`); `--role admin|viewer_all|viewer_qa` sets the role; the admin screen in the app manages everyone else.
 """
 from __future__ import annotations
 
@@ -16,7 +16,11 @@ def register(commands) -> None:
     actions = users.add_subparsers(dest="users_command", metavar="<action>", required=True)
     add = actions.add_parser("add", help="Allow an email and print its one-time password")
     add.add_argument("email")
-    add.add_argument("--admin", action="store_true", help="Make this person the administrator")
+    add.add_argument("--admin", action="store_true", help="Shorthand for --role admin")
+    add.add_argument(
+        "--role", choices=app_users.ROLES, default=None,
+        help="admin, viewer_all (default) or viewer_qa (QA pages only)",
+    )
     actions.add_parser("list", help="Show allowed emails")
     reset = actions.add_parser("reset", help="Print a new one-time password for an email and sign it out")
     reset.add_argument("email")
@@ -34,12 +38,15 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             if not users:
                 print("Nobody is allowed yet. Add the administrator with: users add EMAIL --admin")
             for user in users:
-                flags = [f for f, on in (("admin", user["is_admin"]), ("must change password", user["must_change_password"])) if on]
+                role = user.get("role") or ("admin" if user["is_admin"] else "viewer_all")
+                flags = [role] + (["must change password"] if user["must_change_password"] else [])
                 print(user["email"] + (f"  ({', '.join(flags)})" if flags else ""))
             return 0
         if action == "add":
-            password = app_users.add_user(conn, args.email, is_admin=args.admin)
-            print(f"Added {app_users.normalise_email(args.email)}{' as administrator' if args.admin else ''}.")
+            password = app_users.add_user(conn, args.email, is_admin=args.admin, role=args.role)
+            as_admin = args.admin or args.role == "admin"
+            role_note = " as administrator" if as_admin else f" as {args.role or 'viewer_all'}"
+            print(f"Added {app_users.normalise_email(args.email)}{role_note}.")
             print(f"One-time password (shown once, must be changed at first sign-in): {password}")
             return 0
         if action == "reset":

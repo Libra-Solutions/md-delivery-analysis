@@ -1,0 +1,66 @@
+{
+  "name": "movedocs",
+  "like": "neutral",
+  "mode": "light-only",
+  "settings": [
+    {
+      "thing": "accent",
+      "value": "#3c6ece",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "Jost",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#212529",
+      "source": "dial"
+    },
+    {
+      "thing": "corners",
+      "value": "pill",
+      "source": "dial",
+      "on": "button"
+    },
+    {
+      "thing": "--color-background-body",
+      "value": "#ffffff",
+      "source": "token",
+      "mode": "light"
+    },
+    {
+      "thing": "background-color",
+      "value": "#001b71",
+      "source": "property",
+      "on": "button",
+      "when": "variant:primary",
+      "mode": "light"
+    },
+    {
+      "thing": "corners",
+      "value": "16px",
+      "source": "dial",
+      "on": "card"
+    },
+    {
+      "thing": "--shadow-med",
+      "value": "0 0 4rem rgba(77, 88, 101, 0.16)",
+      "source": "token"
+    },
+    {
+      "thing": "--shadow-low",
+      "value": "0 0 2rem rgba(77, 88, 101, 0.12)",
+      "source": "token"
+    },
+    {
+      "thing": "--color-text-orange",
+      "value": "#d37633",
+      "source": "token",
+      "mode": "light"
+    }
+  ],
+  "lifted": [],
+  "palette": "b6721a876978724704988ee15a43032db83ac9292f073df5fd664efa6474cf1f"
+}
