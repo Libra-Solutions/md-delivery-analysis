@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from delivery_analysis.app.api import build_router
 from delivery_analysis.app.api_uplift import build_uplift_router
+from delivery_analysis.app.auth import AuthConfig, build_auth_router, check_request, login_required_from, moves_data_version
 from delivery_analysis.app.context import AppContext, _utc_now
 from delivery_analysis.app.version import data_version
 from delivery_analysis.app.refresh import RefreshWorker, isolated_sync_runner, sync_runner
@@ -46,6 +47,7 @@ def create_app(
     public_hosts: Sequence[str] = (),
     isolate_sync: bool = False,
     request_threads: Optional[int] = None,
+    login_required: Optional[bool] = None,
 ) -> FastAPI:
     path = Path(db_path)
     settings = settings or Settings(db_path=path)
@@ -63,6 +65,12 @@ def create_app(
 
     app = FastAPI(title="Delivery analytics", lifespan=lifespan)
     public = {h.lower() for h in public_hosts}
+    auth = AuthConfig(
+        path,
+        login_required=login_required_from(env, public_hosts) if login_required is None else login_required,
+        secure_cookie=bool(public),  # public names are reached over https; a laptop uses plain http
+        internal_token=(env.get("INTERNAL_API_TOKEN") or "").strip(),
+    )
     allowed = set(allowed_hosts) | public
 
     def _origin_ok(origin: str) -> bool:
@@ -101,9 +109,12 @@ def create_app(
             site = request.headers.get("sec-fetch-site", "").lower()
             if site in ("cross-site", "same-site") or (origin and not _origin_ok(origin)):
                 return JSONResponse({"detail": "Cross-site requests are not allowed."}, status_code=403)
+        refused = await anyio.to_thread.run_sync(check_request, auth, request)
+        if refused is not None:
+            return refused
         response = await call_next(request)
         path_ = request.url.path
-        if request.method in WRITE_METHODS and response.status_code < 400 and path_ != "/api/refresh":
+        if request.method in WRITE_METHODS and response.status_code < 400 and moves_data_version(path_):
             ctx.write_count += 1
         return response
 
@@ -119,6 +130,7 @@ def create_app(
         finally:
             conn.close()
 
+    app.include_router(build_auth_router(auth))
     app.include_router(build_router(ctx))
     app.include_router(build_uplift_router(ctx))
 
@@ -127,4 +139,5 @@ def create_app(
         return {"version": data_version(ctx)}
 
     app.state.context = ctx
+    app.state.auth = auth
     return app

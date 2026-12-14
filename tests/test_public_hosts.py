@@ -10,7 +10,7 @@ HOST = "delivery.example"
 def _client(tmp_path, base_url, public_hosts=(HOST,)):
     path = tmp_path / "d.sqlite"
     app = create_app(path, settings=Settings(db_path=path), environ={}, worker=RefreshWorker(lambda s, f: "ok"),
-                     port=8000, public_hosts=public_hosts)
+                     port=8000, public_hosts=public_hosts, login_required=False)  # host checks only
     return TestClient(app, base_url=base_url)
 
 

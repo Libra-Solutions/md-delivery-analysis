@@ -1,0 +1,30 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+let pathname = "/";
+vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
+vi.mock("@/components/Header", () => ({ Header: () => <p>HEADER</p> }));
+vi.mock("@/components/Nav", () => ({ Nav: () => <p>NAV</p>, TopBar: () => <p>TOPBAR</p> }));
+
+import { Chrome } from "./Chrome";
+
+afterEach(cleanup);
+
+describe("Chrome", () => {
+  it("app_pages_get_nav_and_header", () => {
+    pathname = "/people";
+    render(<Chrome>body</Chrome>);
+    expect(screen.getByText("HEADER")).toBeTruthy();
+    expect(screen.getByText("NAV")).toBeTruthy();
+    expect(screen.getByText("TOPBAR")).toBeTruthy();
+  });
+
+  it.each(["/login", "/account/password", "/denied"])("%s_is_bare", (p) => {
+    pathname = p;
+    render(<Chrome>body</Chrome>);
+    expect(screen.queryByText("HEADER")).toBeNull();
+    expect(screen.queryByText("NAV")).toBeNull();
+    expect(screen.queryByText("TOPBAR")).toBeNull();
+    expect(screen.getByText("body")).toBeTruthy();
+  });
+});

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { _resetServerApiCache, prefetch, serverApi } from "./server-api";
 
 let version = "v1";
-const fetchMock = vi.fn(async (url: string) => {
+const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
   const path = url.replace("http://127.0.0.1:8001", "");
   return { ok: true, status: 200, json: async () => (path === "/api/version" ? { version } : { path, version }) };
 });
@@ -60,5 +60,16 @@ describe("server api sharing", () => {
     await expect(serverApi("/api/flaky")).rejects.toThrow("500");
     await serverApi("/api/flaky");
     expect(pathCalls("/api/flaky")).toBe(2);
+  });
+
+  it("upstream_calls_carry_the_internal_token_when_set", async () => {
+    vi.stubEnv("INTERNAL_API_TOKEN", "tok-123");
+    try {
+      await serverApi("/api/teams");
+      const init = fetchMock.mock.calls[0][1] as RequestInit;
+      expect(new Headers(init.headers).get("x-internal-token")).toBe("tok-123");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

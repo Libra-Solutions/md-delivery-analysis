@@ -1,6 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+let isAdmin = false;
+vi.mock("@/lib/query", () => ({ useApi: () => ({ data: { is_admin: isAdmin } }) }));
 let pathname = "/";
 let team = "";
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
@@ -13,6 +15,7 @@ import { Nav, TopBar } from "./Nav";
 
 afterEach(cleanup);
 beforeEach(() => {
+  isAdmin = false;
   pathname = "/";
   team = "";
 });
@@ -55,5 +58,14 @@ describe("Nav", () => {
     expect(links.map((a) => a.textContent)).toEqual(["Selection", "Teams", "Sources", "Settings"]);
     for (const a of links) expect(a.getAttribute("href")).toMatch(/\?team=core$/);
     expect(screen.getByRole("link", { name: "Teams" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("users_link_only_for_admins", () => {
+    render(<TopBar />);
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+    cleanup();
+    isAdmin = true;
+    render(<TopBar />);
+    expect(screen.getByRole("link", { name: "Users" }).getAttribute("href")).toMatch(/^\/admin\/users/);
   });
 });

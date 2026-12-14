@@ -6,6 +6,10 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# Shared secret that lets the Next server's own renders read from FastAPI when login is required
+# (see README, Hosting). New for every start; the Next /api proxy drops any copy a browser sends.
+export INTERNAL_API_TOKEN="${INTERNAL_API_TOKEN:-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')}"
+
 uv run delivery-analysis serve --no-browser --port 8001 --origin-port 8000 &
 API_PID=$!
 trap 'kill "$API_PID" 2>/dev/null; exit 130' INT TERM
