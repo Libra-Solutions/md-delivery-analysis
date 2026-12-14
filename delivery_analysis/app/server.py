@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ from delivery_analysis.app.context import AppContext, _utc_now
 from delivery_analysis.app.version import data_version
 from delivery_analysis.app.refresh import RefreshWorker, isolated_sync_runner, sync_runner
 from delivery_analysis.settings import Settings, redact, secret_values
+from delivery_analysis.store import app_users
 from delivery_analysis.store.db import connect, current_version, migrate
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.store.upsert import unmapped_identities
@@ -31,6 +33,24 @@ def _host_name(value: str) -> str:
     if value.startswith("["):
         return value[1:].split("]", 1)[0]
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+log = logging.getLogger(__name__)
+
+DEFAULT_ADMIN_EMAIL = "admin@localhost"
+
+
+def _first_admin(conn: Any, env: Mapping[str, str]) -> None:
+    """With ADMIN_PASSWORD set and no administrator yet, create one (ADMIN_EMAIL, default admin@localhost)."""
+    password = env.get("ADMIN_PASSWORD") or ""
+    if not password:
+        return
+    email = (env.get("ADMIN_EMAIL") or "").strip() or DEFAULT_ADMIN_EMAIL
+    try:
+        if app_users.ensure_first_admin(conn, email, password):
+            log.warning("created the administrator %s from ADMIN_PASSWORD; it must be changed at first sign-in", email)
+    except ValueError as exc:
+        log.warning("ADMIN_PASSWORD not used: %s", exc)
 
 
 def create_app(
@@ -97,6 +117,7 @@ def create_app(
     setup = connect(path)
     try:
         migrate(setup)
+        _first_admin(setup, env)
     finally:
         setup.close()
 

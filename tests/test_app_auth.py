@@ -351,3 +351,48 @@ def test_a_duplicate_add_that_slips_past_the_check_is_still_a_value_error(tmp_pa
             app_users.add_user(conn, ALICE)
     finally:
         conn.close()
+
+
+BOOT = "first admin one-time 42"
+
+
+def test_admin_password_setting_creates_the_first_admin_who_must_change_it(tmp_path):
+    env = {"ADMIN_EMAIL": "Boss@Corp.example", "ADMIN_PASSWORD": BOOT}
+    client = _client(_app(tmp_path, environ=env))
+    r = _login(client, "boss@corp.example", BOOT)
+    assert r.status_code == 200 and r.json()["is_admin"] and r.json()["must_change_password"]
+    assert client.post("/api/auth/password", json={"current_password": BOOT, "new_password": NEW_PASSWORD}).status_code == 200
+    # A restart with the setting still present must not undo the change.
+    again = _client(_app(tmp_path, environ=env))
+    assert _login(again, "boss@corp.example", BOOT).status_code == 401
+    assert _login(again, "boss@corp.example", NEW_PASSWORD).status_code == 200
+
+
+def test_admin_email_defaults_to_admin_at_localhost(tmp_path):
+    client = _client(_app(tmp_path, environ={"ADMIN_PASSWORD": BOOT}))
+    assert _login(client, "admin@localhost", BOOT).status_code == 200
+
+
+def test_admin_password_setting_is_ignored_once_an_admin_exists(tmp_path):
+    _seed(tmp_path, ADMIN, is_admin=True)
+    _app(tmp_path, environ={"ADMIN_EMAIL": "other@corp.example", "ADMIN_PASSWORD": BOOT})
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        assert [u["email"] for u in app_users.list_users(conn)] == [ADMIN]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("weak", ["admin", "short pass"])
+def test_a_weak_admin_password_setting_creates_nobody(tmp_path, weak):
+    client = _client(_app(tmp_path, environ={"ADMIN_PASSWORD": weak}))
+    assert _login(client, "admin@localhost", weak).status_code == 401
+
+
+def test_no_admin_password_setting_creates_nobody(tmp_path):
+    _app(tmp_path, environ={"ADMIN_EMAIL": "boss@corp.example"})
+    conn = connect(tmp_path / "d.sqlite")
+    try:
+        assert app_users.list_users(conn) == []
+    finally:
+        conn.close()
