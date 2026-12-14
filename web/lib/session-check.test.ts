@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { decide, type Me } from "./session-check";
+import { QA_ALLOWLIST, qaApiAllowed } from "./qa-allowlist";
 
 const me = (over: Partial<Me>): Me => ({
   login_required: true, signed_in: true, email: "pat@corp.example", is_admin: false, must_change_password: false, ...over,
@@ -36,5 +39,57 @@ describe("decide", () => {
 
   it("sends signed-in people away from /login", () => {
     expect(decide(me({}), "/login").kind).toBe("home");
+  });
+
+  const qa = me({ role: "viewer_qa" });
+
+  it("sends viewer_qa from / and /login to /qa, and lets /qa through (no loop)", () => {
+    expect(decide(qa, "/")).toEqual({ kind: "redirect", to: "/qa" });
+    expect(decide(qa, "/login")).toEqual({ kind: "redirect", to: "/qa" });
+    expect(decide(qa, "/qa").kind).toBe("allow");
+    expect(decide(me({ role: "viewer_all" }), "/").kind).toBe("allow");
+    expect(decide(me({ role: "viewer_all" }), "/login").kind).toBe("home");
+  });
+
+  it("keeps viewer_qa to the allowlist, pages and api", () => {
+    expect(decide(qa, "/people").kind).toBe("not_authorised");
+    expect(decide(qa, "/qaz").kind).toBe("not_authorised");
+    expect(decide(qa, "/selection").kind).toBe("allow");
+    expect(decide(qa, "/denied").kind).toBe("allow");
+    expect(decide(qa, "/api/people").kind).toBe("not_authorised");
+    expect(decide(qa, "/api/repos/x").kind).toBe("allow");
+    expect(decide(qa, "/api/qaz").kind).toBe("not_authorised");
+    expect(decide(qa, "/api/teams", "GET").kind).toBe("allow");
+    expect(decide(qa, "/api/teams", "POST").kind).toBe("not_authorised");
+    expect(decide(qa, "/api/settings", "PUT").kind).toBe("not_authorised");
+    expect(decide(qa, "/api/settings").kind).toBe("allow");
+    expect(decide(qa, "/api/sources", "POST").kind).toBe("allow");
+  });
+
+  it("keeps the password change first and the admin area closed to viewers", () => {
+    expect(decide(me({ role: "viewer_qa", must_change_password: true }), "/qa").kind).toBe("change_password");
+    expect(decide(me({ role: "viewer_qa", must_change_password: true }), "/account/password").kind).toBe("allow");
+    expect(decide(me({ role: "viewer_all" }), "/admin/users").kind).toBe("not_authorised");
+    expect(decide(me({ role: "viewer_all" }), "/people").kind).toBe("allow");
+    expect(decide(me({ role: "admin" }), "/admin/users").kind).toBe("allow");
+    expect(decide(qa, "/admin/users").kind).toBe("not_authorised");
+  });
+
+  it("treats a missing role from an old API by is_admin", () => {
+    expect(decide(me({ role: undefined }), "/people").kind).toBe("allow");
+    expect(decide(me({ role: undefined }), "/admin/users").kind).toBe("not_authorised");
+    expect(decide(me({ role: undefined, is_admin: true }), "/admin/users").kind).toBe("allow");
+  });
+
+  it("allowlist matches the shared JSON file", () => {
+    const path = resolve(__dirname, "../../delivery_analysis/app/qa_allowlist.json");
+    expect(existsSync(path)).toBe(true);
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    expect(QA_ALLOWLIST).toEqual(file);
+    expect(qaApiAllowed("get", "/api/teams")).toBe(true);
+    expect(qaApiAllowed("HEAD", "/api/teams")).toBe(true);
+    expect(qaApiAllowed("get", "/api/teams/x")).toBe(false);
+    expect(qaApiAllowed("get", "/api/teams/")).toBe(false);
+    expect(qaApiAllowed("get", "/api/settings/x")).toBe(false);
   });
 });

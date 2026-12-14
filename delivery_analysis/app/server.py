@@ -18,6 +18,7 @@ from delivery_analysis.app.context import AppContext, _utc_now
 from delivery_analysis.app.version import data_version
 from delivery_analysis.app.refresh import RefreshWorker, isolated_sync_runner, sync_runner
 from delivery_analysis.settings import Settings, redact, secret_values
+from delivery_analysis.store import app_users
 from delivery_analysis.store.db import connect, current_version, migrate
 from delivery_analysis.store.sync_state import list_sync_states
 from delivery_analysis.store.upsert import unmapped_identities
@@ -97,6 +98,7 @@ def create_app(
     setup = connect(path)
     try:
         migrate(setup)
+        app_users.ensure_bootstrap_admin(setup, env)
     finally:
         setup.close()
 

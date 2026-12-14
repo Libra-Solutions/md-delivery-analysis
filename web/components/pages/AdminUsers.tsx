@@ -7,20 +7,32 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useApi, useWrite } from "@/lib/query";
 
 type User = {
   email: string; is_admin: boolean; must_change_password: boolean;
   created_at: string; last_login_at: string | null;
+  role?: Role;
 };
+type Role = "admin" | "viewer_all" | "viewer_qa";
+const ROLE_OPTIONS = [
+  { value: "admin", label: "Admin" },
+  { value: "viewer_all", label: "Viewer – All" },
+  { value: "viewer_qa", label: "Viewer – QA" },
+];
+const roleOf = (u: User): Role => u.role ?? (u.is_admin ? "admin" : "viewer_all");
 type Issued = { email: string; password: string };
 
 const fail = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function AdminUsersView() {
   const users = useApi("/api/admin/users");
+  const me = useApi("/api/auth/me").data as { email?: string } | undefined;
+  const myEmail = (me?.email ?? "").toLowerCase();
   const write = useWrite();
+  const [role, setRole] = useState<Role>("viewer_all");
   const [email, setEmail] = useState("");
   const [issued, setIssued] = useState<Issued | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,9 +54,15 @@ export function AdminUsersView() {
 
   const add = () =>
     run(async () => {
-      const result = (await write("/api/admin/users", "POST", { email: email.trim() })) as Issued;
+      const result = (await write("/api/admin/users", "POST", { email: email.trim(), role })) as Issued;
       setIssued(result);
       setEmail("");
+    });
+
+  const changeRole = (u: User, next: string) =>
+    run(async () => {
+      await write(`/api/admin/users/${encodeURIComponent(u.email)}/role`, "PUT", { role: next });
+      setNotice(`Changed the role of ${u.email}.`);
     });
 
   const reset = (u: User) => {
@@ -64,7 +82,16 @@ export function AdminUsersView() {
 
   const columns = [
     { key: "email", header: "Email" },
-    { key: "admin", header: "Admin", renderCell: (u: User) => (u.is_admin ? "Yes" : "No") },
+    {
+      key: "role",
+      header: "Role",
+      renderCell: (u: User) =>
+        u.email.toLowerCase() === myEmail ? (
+          <Text as="span">{ROLE_OPTIONS.find((o) => o.value === roleOf(u))?.label}</Text>
+        ) : (
+          <Selector label={`Role for ${u.email}`} options={ROLE_OPTIONS} value={roleOf(u)} onChange={(v) => void changeRole(u, v)} />
+        ),
+    },
     { key: "must", header: "Must change password", renderCell: (u: User) => (u.must_change_password ? "Yes" : "No") },
     { key: "last", header: "Last sign-in", renderCell: (u: User) => (u.last_login_at ? u.last_login_at.slice(0, 16).replace("T", " ") : "Never") },
     {
@@ -97,6 +124,7 @@ export function AdminUsersView() {
       )}
       <HStack gap={2} align="end" wrap="wrap">
         <TextInput label="Email" type="email" width={360} value={email} onChange={setEmail} onEnter={add} />
+        <Selector label="Role" options={ROLE_OPTIONS} value={role} onChange={(v) => setRole(v as Role)} />
         <Button label="Add user" variant="primary" isDisabled={!email.trim()} onClick={() => void add()} />
       </HStack>
       <Table data={list} columns={columns} idKey="email" emptyState={<Text type="supporting" as="p">No users yet.</Text>} />

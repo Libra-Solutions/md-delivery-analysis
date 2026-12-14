@@ -3,6 +3,7 @@ import shutil
 from collections import Counter
 
 from delivery_analysis.store import db
+from tests.schema import LATEST_SCHEMA
 
 OLD_APP_USERS = """
 CREATE TABLE app_user (
@@ -37,9 +38,9 @@ def test_app_users_migration_applies_over_tables_a_database_already_has(tmp_path
         "INSERT INTO app_user (email, password_hash, created_at) VALUES ('a@x.example', 'h', '2026-01-01')"
     )
     conn.commit()
-    assert db.migrate(conn) == 16
+    assert db.migrate(conn) == LATEST_SCHEMA
     assert conn.execute("SELECT email FROM app_user").fetchone()["email"] == "a@x.example"
-    assert db.migrate(conn) == 16
+    assert db.migrate(conn) == LATEST_SCHEMA
     conn.close()
 
 

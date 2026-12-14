@@ -2,7 +2,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let isAdmin = false;
-vi.mock("@/lib/query", () => ({ useApi: () => ({ data: { is_admin: isAdmin } }) }));
+let role: string | undefined;
+vi.mock("@/lib/query", () => ({ useApi: () => ({ data: { is_admin: isAdmin, role } }) }));
 let pathname = "/";
 let team = "";
 vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
@@ -16,6 +17,7 @@ import { Nav, TopBar } from "./Nav";
 afterEach(cleanup);
 beforeEach(() => {
   isAdmin = false;
+  role = undefined;
   pathname = "/";
   team = "";
 });
@@ -67,5 +69,39 @@ describe("Nav", () => {
     isAdmin = true;
     render(<TopBar />);
     expect(screen.getByRole("link", { name: "Users" }).getAttribute("href")).toMatch(/^\/admin\/users/);
+  });
+
+  it("viewer_qa_sees_only_qa_in_the_side_nav_and_selection_in_the_top_bar", () => {
+    role = "viewer_qa";
+    render(<Nav />);
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["QA"]);
+    cleanup();
+    render(<TopBar />);
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Selection"]);
+  });
+
+  it("viewer_qa_never_sees_users_even_with_is_admin", () => {
+    role = "viewer_qa";
+    isAdmin = true;
+    render(<TopBar />);
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("viewer_all_sees_everything_but_users", () => {
+    role = "viewer_all";
+    render(<Nav />);
+    expect(screen.getAllByRole("link")).toHaveLength(6);
+    cleanup();
+    render(<TopBar />);
+    expect(screen.getAllByRole("link")).toHaveLength(4);
+    expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+
+  it("admin_role_sees_users", () => {
+    role = "admin";
+    isAdmin = true;
+    render(<TopBar />);
+    expect(screen.getAllByRole("link")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "Users" })).toBeTruthy();
   });
 });

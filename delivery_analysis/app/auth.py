@@ -8,6 +8,7 @@ or admin routes. The Next proxy drops any copy of that header a browser sends.
 from __future__ import annotations
 
 import hmac
+import json
 import threading
 import time
 from dataclasses import dataclass, field
@@ -20,6 +21,11 @@ from pydantic import BaseModel
 
 from delivery_analysis.store import app_users
 from delivery_analysis.store.db import connect
+
+# What a viewer_qa person may reach. web/lib/qa-allowlist.ts mirrors it and a test keeps the two equal.
+QA_ALLOWLIST: Dict[str, List[str]] = json.loads(
+    (Path(__file__).resolve().parent / "qa_allowlist.json").read_text(encoding="utf-8")
+)
 
 COOKIE = "da_session"
 INTERNAL_HEADER = "x-internal-token"
@@ -34,6 +40,7 @@ MAX_FAILURES = 5
 MAX_FAILURES_ALL = 200
 LOCK_SECONDS = 15 * 60
 LOCKED = "Too many failed sign-ins. Try again in 15 minutes."
+NOT_VIEWABLE = "You are not authorised to view this."
 NOT_AUTHORISED = "Wrong email or password, or this email is not authorised. Ask the administrator for access."
 
 
@@ -87,6 +94,21 @@ def _deny(status: int, detail: str, code: str) -> JSONResponse:
     return JSONResponse({"detail": detail, "code": code}, status_code=status)
 
 
+def _prefix_match(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def qa_api_allowed(method: str, path: str) -> bool:
+    """Whether a viewer_qa person may call this API path, by the allowlist file."""
+    if ".." in path.split("/") or "//" in path or "\\" in path:
+        return False
+    if any(_prefix_match(path, p) for p in QA_ALLOWLIST["api_prefixes"]):
+        return True
+    if path in QA_ALLOWLIST["api_exact"]:
+        return True
+    return method.upper() in ("GET", "HEAD") and path in QA_ALLOWLIST["api_get_only"]
+
+
 def _internal_ok(cfg: AuthConfig, request: Request) -> bool:
     sent = request.headers.get(INTERNAL_HEADER, "")
     return bool(cfg.internal_token and sent) and hmac.compare_digest(
@@ -115,8 +137,10 @@ def check_request(cfg: AuthConfig, request: Request) -> Optional[JSONResponse]:
         return _deny(401, "Sign in to use this app.", "sign_in_required")
     if user["must_change_password"] and path not in PASSWORD_CHANGE_PATHS:
         return _deny(403, "Change your password first.", "password_change_required")
-    if path.startswith("/api/admin/") and not user["is_admin"]:
+    if path.startswith("/api/admin/") and user.get("role") != "admin":
         return _deny(403, "You are not authorised to manage users.", "not_authorised")
+    if user.get("role") == "viewer_qa" and not qa_api_allowed(request.method, path):
+        return _deny(403, NOT_VIEWABLE, "not_authorised")
     return None
 
 
@@ -136,6 +160,11 @@ class PasswordBody(BaseModel):
 
 class NewUserBody(BaseModel):
     email: str
+    role: Optional[str] = None
+
+
+class RoleBody(BaseModel):
+    role: str
 
 
 def build_auth_router(cfg: AuthConfig) -> APIRouter:
@@ -155,7 +184,8 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         if user is None:
             # With login off (a laptop) whoever can reach the app runs it, so they may manage users too.
             return {"login_required": cfg.login_required, "signed_in": False, "email": None,
-                    "is_admin": not cfg.login_required, "must_change_password": False}
+                    "is_admin": not cfg.login_required, "must_change_password": False,
+                    "role": "admin" if not cfg.login_required else None}
         return {"login_required": cfg.login_required, "signed_in": True, **user}
 
     def _require_user(request: Request) -> Dict[str, Any]:
@@ -183,7 +213,8 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         finally:
             conn.close()
         response = JSONResponse({"signed_in": True, "email": user["email"], "is_admin": bool(user["is_admin"]),
-                                 "must_change_password": bool(user["must_change_password"])})
+                                 "must_change_password": bool(user["must_change_password"]),
+                                 "role": user["role"]})
         _set_cookie(response, token)
         return response
 
@@ -230,7 +261,7 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         conn = _db()
         try:
             email = app_users.normalise_email(body.email)
-            password = app_users.add_user(conn, email)
+            password = app_users.add_user(conn, email, role=body.role)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         finally:
@@ -266,5 +297,23 @@ def build_auth_router(cfg: AuthConfig) -> APIRouter:
         finally:
             conn.close()
         return {"removed": target["email"]}
+
+    @router.put("/admin/users/{email}/role")
+    def set_role(email: str, body: RoleBody, request: Request) -> Dict[str, Any]:
+        conn = _db()
+        try:
+            target = app_users.get_user(conn, email)
+            if not target:
+                raise HTTPException(404, "No such user.")
+            me_ = getattr(request.state, "user", None)
+            if me_ and me_["email"] == target["email"]:
+                raise HTTPException(400, "You cannot change your own role.")
+            try:
+                app_users.set_role(conn, target["email"], body.role)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        finally:
+            conn.close()
+        return {"email": target["email"], "role": body.role}
 
     return router
