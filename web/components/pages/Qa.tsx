@@ -13,7 +13,14 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { useApi } from "@/lib/query";
 import { filterQuery, useFilters } from "@/lib/filters";
 import { fmt } from "@/lib/format";
-import { BarChart, LineChart } from "@/components/charts/Charts";
+import { LineChart } from "@/components/charts/Charts";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { useSearchParams } from "next/navigation";
+import { useSetParam } from "@/lib/filters";
+import { DefectsByRelease } from "./qa/DefectsByRelease";
+import { EscapeRate } from "./qa/EscapeRate";
+import { TicketList } from "./qa/TicketList";
+import type { Drill, ReleasesData } from "./qa/types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Sprint = Record<string, any>;
@@ -67,7 +74,7 @@ function Panel({ title, subtitle, children }: { title: string; subtitle: string;
   );
 }
 
-export function Qa() {
+function SprintQa() {
   const filters = useFilters();
   const qa = useApi("/api/qa");
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -84,12 +91,9 @@ export function Qa() {
     );
 
   const s = data.headline?.sprint;
-  const r = data.headline?.release;
   const sprints: Sprint[] = data.sprints ?? [];
   const months: Sprint[] = data.months ?? [];
-  const releases: Sprint[] = data.releases ?? [];
   const labels = sprints.map((x) => x.name + (x.in_progress ? " (in progress)" : ""));
-  const relLabels = releases.map((x) => x.release + (x.in_progress ? " (in progress)" : ""));
   const scope =
     `Jira project ${data.project}, ${data.window.start} to ${data.window.end}. ` +
     "Team, sprint and release figures only. The team and window pickers above do not apply here." +
@@ -98,15 +102,13 @@ export function Qa() {
   const csv = "/api/qa/export.csv" + filterQuery(filters);
 
   return (
-    <VStack as="main" gap={3}>
+    <VStack gap={3}>
       <style>{"@media print { nav, header, .no-print { display: none !important; } .print-only { display: block !important; } }"}</style>
-      <Heading level={2}>QA</Heading>
       <Text type="supporting" className="print-only" style={{ display: "none" }}>{printTitle}</Text>
       <Text type="supporting">{scope}</Text>
       <HStack gap={6} wrap="wrap">
         <Stat value={s ? pct(s.fail_rate) : "–"} label={"QA fail rate" + (s ? " · " + s.name : "")} />
         <Stat value={s ? pct(s.escape_rate) : "–"} label={"Escape defect rate" + (s ? " · " + s.name : "")} />
-        <Stat value={r ? String(r.bugs) : "–"} label={"Regression bugs" + (r ? " · release " + r.release : "")} />
       </HStack>
       <HStack gap={2} className="no-print">
         <Button label="Save as PDF" onClick={() => window.print()} />
@@ -137,14 +139,6 @@ export function Qa() {
         />
       </Panel>
 
-      <Panel title="Regression bugs by release" subtitle="Bugs linked to the release's X.XX Regression stories">
-        <BarChart bars={releases.map((x, i) => ({ label: relLabels[i], value: x.bugs }))} />
-        <Tbl
-          headers={["Release", "Regression bugs", "Regression stories"]}
-          rows={releases.map((x, i) => [relLabels[i], keysLink(String(x.bugs), "Release " + x.release + " · regression bugs", x.bug_keys), (x.regression_stories ?? []).join(", ")])}
-        />
-      </Panel>
-
       {detail && (
         <div id="qa-detail" className="no-print">
           <Panel title={detail.title} subtitle={detail.keys.length + " tickets"}>
@@ -152,6 +146,51 @@ export function Qa() {
           </Panel>
         </div>
       )}
+    </VStack>
+  );
+}
+
+const VIEWS = [
+  { value: "defects", label: "Defects by release" },
+  { value: "escape", label: "Escape rate" },
+  { value: "sprint", label: "Sprint QA" },
+] as const;
+
+export function Qa() {
+  const params = useSearchParams();
+  const setParam = useSetParam();
+  const requested = params.get("view");
+  const view = VIEWS.some((v) => v.value === requested) ? (requested as string) : "defects";
+  const [drill, setDrill] = useState<Drill | null>(null);
+  const rel = useApi("/api/qa/releases");
+  const data = rel.data as ReleasesData | undefined;
+
+  const select = (v: string) => {
+    setDrill(null);
+    setParam("view", v === "defects" ? "" : v);
+  };
+
+  let body: ReactNode;
+  if (view === "sprint") body = <SprintQa />;
+  else if (rel.error) body = <Banner status="error" title={"Could not load release data: " + (rel.error as Error).message} />;
+  else if (!data) body = <Text type="supporting">Loading…</Text>;
+  else
+    body = (
+      <VStack gap={3}>
+        {view === "escape" ? <EscapeRate data={data} onDrill={setDrill} /> : <DefectsByRelease data={data} onDrill={setDrill} />}
+        {drill && <TicketList drill={drill} data={data} onClose={() => setDrill(null)} />}
+      </VStack>
+    );
+
+  return (
+    <VStack as="main" gap={3}>
+      <Heading level={2}>QA</Heading>
+      <TabList role="tablist" value={view} onChange={select} aria-label="QA views">
+        {VIEWS.map((v) => (
+          <Tab key={v.value} value={v.value} label={v.label} />
+        ))}
+      </TabList>
+      {body}
     </VStack>
   );
 }

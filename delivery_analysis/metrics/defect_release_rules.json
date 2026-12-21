@@ -1,0 +1,17 @@
+{
+  "jira_site": "https://keyjira.atlassian.net",
+  "year_start": "2026-01-01",
+  "fields": {
+    "origin": "defect_origin_12165",
+    "warranty": "warranty_defect_11327",
+    "story_points": "story_points_10004"
+  },
+  "release_overrides": {
+    "skip": ["3.32.0", "3.41.3", "3.30.01", "3.29.01"],
+    "fold_trackers": {"3.32": "3.33.0"}
+  },
+  "regression_tickets": {
+    "3.30": [], "3.31": [], "3.32": [], "3.33": [], "3.34": [],
+    "3.35": [], "3.36": [], "3.37": [], "3.38": [], "3.39": []
+  }
+}
