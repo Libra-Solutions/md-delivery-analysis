@@ -21,6 +21,7 @@ from delivery_analysis.connectors.jira.selection import (
 )
 from delivery_analysis.connectors.registry import build_connectors
 from delivery_analysis.metrics.catalog import BY_NAME, METRICS
+from delivery_analysis.metrics.defect_releases import defect_releases, load_rules
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
@@ -542,6 +543,12 @@ def build_router(ctx: AppContext) -> APIRouter:
             content=b"\xef\xbb\xbf" + body.encode("utf-8"), media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="qa-md.csv"'},
         )
+
+    @router.get("/qa/releases")
+    def qa_releases() -> Dict[str, Any]:
+        rules = load_rules()
+        with _db(ctx) as conn:
+            return defect_releases(conn, ctx.today(), ctx.settings.report_tz, rules)
 
     @router.get("/settings")
     def settings() -> Dict[str, Any]:

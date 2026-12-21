@@ -46,3 +46,9 @@ web/next-env.d.ts
 # Astryx theme editor preview pages (generated)
 web/themes/*/sheet*.html
 web/themes/*/preview.html
+
+# superlite: dependency, build and cache folders
+bin/
+obj/
+.vs/
+*.user

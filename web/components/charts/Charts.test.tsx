@@ -15,7 +15,7 @@ vi.mock("recharts", async (orig) => {
         (require("react") as typeof import("react")).cloneElement(children as React.ReactElement<{ width?: number; height?: number }>, { width: 600, height })}</div>,
   };
 });
-import { BarChart, LineChart } from "./Charts";
+import { BarChart, LineChart, StackedBarChart } from "./Charts";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
@@ -42,5 +42,25 @@ describe("charts", () => {
     render(<BarChart bars={[{ label: "Alpha", value: 0.42 }]} unit="ratio" />);
     const ticks = await screen.findAllByText(/%$/);
     expect(ticks.length).toBeGreaterThan(0);
+  });
+
+  it("stacked_bar_chart_stacks_series", () => {
+    const { container } = render(
+      <StackedBarChart categories={["3.41.1", "3.42.0"]} series={[{ label: "MoveDocs", values: [1, 2] }, { label: "Other", values: [3, 4] }]} />,
+    );
+    expect(screen.getByText("3.41.1")).toBeTruthy();
+    const groups = container.querySelectorAll("g.recharts-bar");
+    expect(groups.length).toBe(2);
+    expect(container.querySelectorAll("path.recharts-rectangle").length).toBe(4);
+  });
+
+  it("stacked_false_draws_grouped_bars", () => {
+    const { container } = render(
+      <StackedBarChart stacked={false} categories={["a"]} series={[{ label: "S1", values: [1] }, { label: "S2", values: [2] }]} />,
+    );
+    const rects = Array.from(container.querySelectorAll("path.recharts-rectangle"));
+    const xs = new Set(rects.map((r) => r.getAttribute("x") ?? r.getAttribute("d")));
+    expect(rects.length).toBe(2);
+    expect(xs.size).toBe(2);
   });
 });

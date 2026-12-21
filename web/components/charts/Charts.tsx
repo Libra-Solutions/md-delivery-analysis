@@ -58,3 +58,32 @@ export function BarChart({ bars, unit }: { bars: BarItem[]; unit?: string }) {
     </div>
   );
 }
+
+export function StackedBarChart(
+  { categories, series, unit, stacked = true }:
+  { categories: string[]; series: { label: string; values: number[] }[]; unit?: string; stacked?: boolean },
+) {
+  const data = categories.map((c, i) => {
+    const row: Record<string, string | number> = { x: c };
+    for (const s of series) row[s.label] = s.values[i] ?? 0;
+    return row;
+  });
+  const format = (v: unknown) => fmt(typeof v === "number" ? v : null, unit);
+  return (
+    <div role="img" aria-label={series.map((s) => s.label).join(", ")}>
+      <ResponsiveContainer width="100%" height={260}>
+        <RBarChart data={data}>
+          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+          <XAxis dataKey="x" />
+          <YAxis tickFormatter={format} />
+          <Tooltip formatter={(v) => format(v)} />
+          {series.length > 1 && <Legend />}
+          {series.map((s, i) => (
+            <Bar key={s.label} dataKey={s.label} fill={seriesColour(i)} stackId={stacked ? "a" : undefined}
+              maxBarSize={28} isAnimationActive={false} />
+          ))}
+        </RBarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
