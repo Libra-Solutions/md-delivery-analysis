@@ -54,7 +54,10 @@ export function Delivery(): JSX.Element {
         label="Incidents per how many merged PRs" min={1} max={100} step={1} valueDisplay="text" width={420}
         value={drag && drag.from === per ? drag.value : per}
         onChange={(value: number) => setDrag({ from: per, value })}
-        onChangeEnd={(value: number) => setParam("per", String(value))}
+        onChangeEnd={(value: number) => {
+          setDrag(null);
+          setParam("per", String(value));
+        }}
       />
       {body}
     </VStack>

@@ -87,6 +87,18 @@ describe("Delivery", () => {
     expect(setParam).toHaveBeenCalledWith("per", "6");
   });
 
+  it("url_controls_the_slider_after_a_commit", () => {
+    const view = render(<Delivery />);
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowRight" });
+    search = "per=6";
+    view.rerender(<Delivery />);
+    search = "";
+    paths.length = 0;
+    view.rerender(<Delivery />);
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "5");
+    expect(paths).toContain("/api/delivery/incidents?per=5");
+  });
+
   it("keeps_the_chart_while_a_new_per_loads", () => {
     result = { data: { rows, per: 5 } };
     const view = render(<Delivery />);

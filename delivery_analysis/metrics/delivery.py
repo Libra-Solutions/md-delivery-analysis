@@ -4,9 +4,9 @@ from __future__ import annotations
 import sqlite3
 from collections import Counter
 from datetime import date, timedelta, tzinfo
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from delivery_analysis.metrics.window import local_day, week_start
+from delivery_analysis.metrics.window import _utc, local_day, week_start
 from delivery_analysis.store.db import remembered
 
 DEFAULT_PRIORITIES = ("Highest", "High")
@@ -40,17 +40,8 @@ def incidents_weekly(
 def _build(
     conn: sqlite3.Connection, today: date, tz: tzinfo, weeks: int, per: int, names: Sequence[str]
 ) -> Dict[str, Any]:
-    marks = ",".join("?" * len(names))
-    incidents = _by_week(conn.execute(
-        "SELECT w.created_at FROM work_item w JOIN property p "
-        "ON p.record_kind = 'work_item' AND p.record_id = w.source_id AND p.name = 'priority' "
-        "WHERE w.source = 'jira' AND w.project = 'MD' AND w.type = 'Defect' AND upper(coalesce(w.status, '')) != 'DISREGARD' "
-        f"AND p.value IN ({marks})",
-        tuple(names),
-    ), tz)
-    merged = _by_week(conn.execute(
-        "SELECT merged_at FROM change_request WHERE source = 'bitbucket' AND state = 'MERGED'"
-    ), tz)
+    stamps = _source_stamps(conn, today, tz, weeks, names)
+    incidents, merged = (_by_week(found, tz) for found in stamps)
 
     first = week_start(today) - timedelta(weeks=weeks)
     rows: List[Dict[str, Any]] = []
@@ -74,5 +65,27 @@ def _build(
     }
 
 
-def _by_week(cursor: sqlite3.Cursor, tz: tzinfo) -> Counter:
-    return Counter(week_start(local_day(stamp, tz)) for (stamp,) in cursor if stamp)
+def _source_stamps(
+    conn: sqlite3.Connection, today: date, tz: tzinfo, weeks: int, names: Sequence[str]
+) -> Tuple[List[str], List[str]]:
+    """Incident and merge timestamps of the shown weeks and the rolling lead-in only."""
+    end = week_start(today)
+    bounds = (_utc(end - timedelta(weeks=weeks + ROLLING_WEEKS - 1), tz), _utc(end, tz))
+    marks = ",".join("?" * len(names))
+    incidents = conn.execute(
+        "SELECT w.created_at FROM work_item w JOIN property p "
+        "ON p.record_kind = 'work_item' AND p.record_id = w.source_id AND p.name = 'priority' "
+        "WHERE w.source = 'jira' AND w.project = 'MD' AND w.type = 'Defect' AND upper(coalesce(w.status, '')) != 'DISREGARD' "
+        f"AND p.value IN ({marks}) AND w.created_at >= ? AND w.created_at < ?",
+        (*names, *bounds),
+    )
+    merged = conn.execute(
+        "SELECT merged_at FROM change_request WHERE source = 'bitbucket' AND state = 'MERGED' "
+        "AND merged_at >= ? AND merged_at < ?",
+        bounds,
+    )
+    return [stamp for (stamp,) in incidents], [stamp for (stamp,) in merged]
+
+
+def _by_week(stamps: List[str], tz: tzinfo) -> Counter:
+    return Counter(week_start(local_day(stamp, tz)) for stamp in stamps)

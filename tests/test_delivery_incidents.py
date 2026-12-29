@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from delivery_analysis.metrics.delivery import incident_priorities, incidents_weekly
+from delivery_analysis.metrics.delivery import _source_stamps, incident_priorities, incidents_weekly
 from metrics_seed import pr, prop, put
 
 TZ = ZoneInfo("America/New_York")
@@ -70,6 +70,22 @@ def test_lead_in_counts_first_week(conn):
     defect(conn, 2, "2026-11-03T15:00:00Z")  # one week before the lead-in
     result = run(conn)
     assert result["rows"][0] == {"week": "2026-11-30", "merged_prs": 1, "incidents": 0, "rate": 2.5}
+
+
+def test_queries_return_only_the_window(conn):
+    for n, when in enumerate(["2024-12-22T15:00:00Z", "2026-12-22T15:00:00Z", "2026-12-28T15:00:00Z"]):
+        merged(conn, n, when)
+        defect(conn, n, when)
+    inside = ["2026-12-22T15:00:00Z"]
+    assert _source_stamps(conn, TODAY, TZ, 4, ("High",)) == (inside, inside)
+
+
+def test_lead_in_boundary_is_local_monday_midnight(conn):
+    merged(conn, 1, "2026-12-01T15:00:00Z")
+    defect(conn, 1, "2026-11-09T05:00:00Z")  # Monday 11-09 00:00 EST
+    defect(conn, 2, "2026-11-09T04:59:59Z")
+    assert run(conn)["rows"][0]["rate"] == 5.0
+    assert _source_stamps(conn, TODAY, TZ, 4, ("High",))[0] == ["2026-11-09T05:00:00Z"]
 
 
 def test_disregard_and_bug_excluded(conn):
