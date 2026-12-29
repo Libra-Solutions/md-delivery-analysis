@@ -35,6 +35,14 @@ describe("Denied", () => {
     expect(a.textContent).toBe("Back to QA");
   });
 
+  it("back link goes to /delivery for viewer_delivery", () => {
+    role = "viewer_delivery";
+    render(<DeniedView />);
+    const a = screen.getByRole("link");
+    expect(a.getAttribute("href")).toBe("/delivery");
+    expect(a.textContent).toBe("Back to Delivery");
+  });
+
   it("others_back_link_says_dashboard", () => {
     role = "viewer_all";
     render(<DeniedView />);

@@ -22,10 +22,14 @@ from pydantic import BaseModel
 from delivery_analysis.store import app_users
 from delivery_analysis.store.db import connect
 
-# What a viewer_qa person may reach. web/lib/qa-allowlist.ts mirrors it and a test keeps the two equal.
-QA_ALLOWLIST: Dict[str, List[str]] = json.loads(
-    (Path(__file__).resolve().parent / "qa_allowlist.json").read_text(encoding="utf-8")
-)
+def _load_allowlist(name: str) -> Dict[str, List[str]]:
+    return json.loads((Path(__file__).resolve().parent / name).read_text(encoding="utf-8"))
+
+
+# What a viewer_qa and a viewer_delivery person may reach. web/lib/qa-allowlist.ts and
+# web/lib/delivery-allowlist.ts mirror them and tests keep each pair equal.
+QA_ALLOWLIST = _load_allowlist("qa_allowlist.json")
+DELIVERY_ALLOWLIST = _load_allowlist("delivery_allowlist.json")
 
 COOKIE = "da_session"
 INTERNAL_HEADER = "x-internal-token"
@@ -98,15 +102,28 @@ def _prefix_match(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix + "/")
 
 
-def qa_api_allowed(method: str, path: str) -> bool:
-    """Whether a viewer_qa person may call this API path, by the allowlist file."""
+def _api_allowed(allowlist: Mapping[str, Sequence[str]], method: str, path: str) -> bool:
     if ".." in path.split("/") or "//" in path or "\\" in path:
         return False
-    if any(_prefix_match(path, p) for p in QA_ALLOWLIST["api_prefixes"]):
+    if any(_prefix_match(path, p) for p in allowlist["api_prefixes"]):
         return True
-    if path in QA_ALLOWLIST["api_exact"]:
+    if path in allowlist["api_exact"]:
         return True
-    return method.upper() in ("GET", "HEAD") and path in QA_ALLOWLIST["api_get_only"]
+    return method.upper() in ("GET", "HEAD") and path in allowlist["api_get_only"]
+
+
+def qa_api_allowed(method: str, path: str) -> bool:
+    """Whether a viewer_qa person may call this API path, by the allowlist file."""
+    return _api_allowed(QA_ALLOWLIST, method, path)
+
+
+def delivery_api_allowed(method: str, path: str) -> bool:
+    """Whether a viewer_delivery person may call this API path, by the allowlist file."""
+    return _api_allowed(DELIVERY_ALLOWLIST, method, path)
+
+
+# Roles limited to an allowlist; any role not listed here may call every non-admin path.
+LIMITED_ROLES = {"viewer_qa": qa_api_allowed, "viewer_delivery": delivery_api_allowed}
 
 
 def _internal_ok(cfg: AuthConfig, request: Request) -> bool:
@@ -139,7 +156,8 @@ def check_request(cfg: AuthConfig, request: Request) -> Optional[JSONResponse]:
         return _deny(403, "Change your password first.", "password_change_required")
     if path.startswith("/api/admin/") and user.get("role") != "admin":
         return _deny(403, "You are not authorised to manage users.", "not_authorised")
-    if user.get("role") == "viewer_qa" and not qa_api_allowed(request.method, path):
+    allowed = LIMITED_ROLES.get(user.get("role"))
+    if allowed and not allowed(request.method, path):
         return _deny(403, NOT_VIEWABLE, "not_authorised")
     return None
 

@@ -91,7 +91,7 @@ def test_set_role_unknown_user(conn):
 
 
 def test_add_user_role_default(conn):
-    assert app_users.ROLES == ("admin", "viewer_all", "viewer_qa")
+    assert app_users.ROLES == ("admin", "viewer_all", "viewer_qa", "viewer_delivery")
     assert app_users.add_user(conn, "a@corp.example")
     assert _role(conn, "a@corp.example")["role"] == "viewer_all"
     app_users.add_user(conn, "b@corp.example", is_admin=True)

@@ -1,6 +1,6 @@
 """`delivery-analysis users`: manage who may sign in to the web app from the command line.
 
-The administrator is created here (`users add EMAIL --admin`); `--role admin|viewer_all|viewer_qa` sets the role; the admin screen in the app manages everyone else.
+The administrator is created here (`users add EMAIL --admin`); `--role admin|viewer_all|viewer_qa|viewer_delivery` sets the role; the admin screen in the app manages everyone else.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def register(commands) -> None:
     add.add_argument("--admin", action="store_true", help="Shorthand for --role admin")
     add.add_argument(
         "--role", choices=app_users.ROLES, default=None,
-        help="admin, viewer_all (default) or viewer_qa (QA pages only)",
+        help="admin, viewer_all (default), viewer_qa (QA pages only) or viewer_delivery (Delivery and QA pages only)",
     )
     actions.add_parser("list", help="Show allowed emails")
     reset = actions.add_parser("reset", help="Print a new one-time password for an email and sign it out")

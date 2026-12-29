@@ -81,6 +81,36 @@ describe("decide", () => {
     expect(decide(me({ role: undefined, is_admin: true }), "/admin/users").kind).toBe("allow");
   });
 
+  const delivery = me({ role: "viewer_delivery" });
+
+  it("sends viewer_delivery from / and /login to /delivery, and lets /delivery and /qa through", () => {
+    expect(decide(delivery, "/")).toEqual({ kind: "redirect", to: "/delivery" });
+    expect(decide(delivery, "/login")).toEqual({ kind: "redirect", to: "/delivery" });
+    expect(decide(delivery, "/delivery").kind).toBe("allow");
+    expect(decide(delivery, "/qa").kind).toBe("allow");
+  });
+
+  it("keeps viewer_delivery to the delivery allowlist, pages and api", () => {
+    expect(decide(delivery, "/teams").kind).toBe("not_authorised");
+    expect(decide(delivery, "/admin/users").kind).toBe("not_authorised");
+    expect(decide(delivery, "/api/delivery/incidents").kind).toBe("allow");
+    expect(decide(delivery, "/api/qa/x").kind).toBe("allow");
+    expect(decide(delivery, "/api/people").kind).toBe("not_authorised");
+    expect(decide(delivery, "/api/teams", "POST").kind).toBe("not_authorised");
+  });
+
+  it("makes viewer_delivery change the password first", () => {
+    const fresh = me({ role: "viewer_delivery", must_change_password: true });
+    expect(decide(fresh, "/").kind).toBe("change_password");
+    expect(decide(fresh, "/delivery").kind).toBe("change_password");
+    expect(decide(fresh, "/account/password").kind).toBe("allow");
+  });
+
+  it("does not open /delivery or its api to viewer_qa", () => {
+    expect(decide(qa, "/delivery").kind).toBe("not_authorised");
+    expect(decide(qa, "/api/delivery/incidents").kind).toBe("not_authorised");
+  });
+
   it("allowlist matches the shared JSON file", () => {
     const path = resolve(__dirname, "../../delivery_analysis/app/qa_allowlist.json");
     expect(existsSync(path)).toBe(true);

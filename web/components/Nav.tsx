@@ -16,6 +16,7 @@ export const MAIN_LINKS: Item[] = [
   { href: "/ai-year", label: "AI Growth" },
   { href: "/rankings", label: "Rankings" },
   { href: "/qa", label: "QA" },
+  { href: "/delivery", label: "Delivery" },
 ];
 
 export const SETUP_LINKS: Item[] = [
@@ -42,8 +43,13 @@ function useMe(): Me {
   return useApi("/api/auth/me").data as Me;
 }
 
-/** A viewer_qa account sees only QA and Selection; filtered at render, the link lists stay whole. */
-const isQaOnly = (me: Me) => me?.role === "viewer_qa";
+/** Side-nav pages of the restricted roles, which also get only Selection in the top bar;
+ *  filtered at render, the link lists stay whole. */
+const RESTRICTED_PAGES: Record<string, string[]> = {
+  viewer_qa: ["/qa"],
+  viewer_delivery: ["/qa", "/delivery"],
+};
+const restrictedPages = (me: Me) => RESTRICTED_PAGES[me?.role ?? ""];
 /** Users is for role admin, or an older `me` without a role and with is_admin. */
 const canSeeUsers = (me: Me) => me?.role === "admin" || (me?.role == null && !!me?.is_admin);
 
@@ -51,7 +57,8 @@ const canSeeUsers = (me: Me) => me?.role === "admin" || (me?.role == null && !!m
 export function Nav() {
   const { path, query } = useLinkTarget();
   const me = useMe();
-  const links = isQaOnly(me) ? MAIN_LINKS.filter((l) => l.href === "/qa") : MAIN_LINKS;
+  const pages = restrictedPages(me);
+  const links = pages ? MAIN_LINKS.filter((l) => pages.includes(l.href)) : MAIN_LINKS;
   return (
     <SideNav>
       <SideNavSection title="Analytics" isHeaderHidden>
@@ -67,9 +74,9 @@ export function Nav() {
 export function TopBar() {
   const { path, query } = useLinkTarget();
   const me = useMe();
-  const qa = isQaOnly(me);
-  const setup = qa ? SETUP_LINKS.filter((l) => l.href === "/selection") : SETUP_LINKS;
-  const links = !qa && canSeeUsers(me) ? [...setup, ADMIN_LINK] : setup;
+  const restricted = !!restrictedPages(me);
+  const setup = restricted ? SETUP_LINKS.filter((l) => l.href === "/selection") : SETUP_LINKS;
+  const links = !restricted && canSeeUsers(me) ? [...setup, ADMIN_LINK] : setup;
   return (
     <TopNav
       label="Setup"

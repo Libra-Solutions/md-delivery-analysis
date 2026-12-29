@@ -47,7 +47,7 @@ describe("Nav", () => {
   it("analytics_links_in_the_side_nav_and_setup_links_in_the_top_nav", () => {
     render(<Nav />);
     expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "Dashboard", "People", "AI Teams", "AI Growth", "Rankings", "QA",
+      "Dashboard", "People", "AI Teams", "AI Growth", "Rankings", "QA", "Delivery",
     ]);
     expect(screen.queryByRole("link", { name: "Ask" })).toBeNull();
   });
@@ -90,7 +90,7 @@ describe("Nav", () => {
   it("viewer_all_sees_everything_but_users", () => {
     role = "viewer_all";
     render(<Nav />);
-    expect(screen.getAllByRole("link")).toHaveLength(6);
+    expect(screen.getAllByRole("link")).toHaveLength(7);
     cleanup();
     render(<TopBar />);
     expect(screen.getAllByRole("link")).toHaveLength(4);
@@ -103,5 +103,37 @@ describe("Nav", () => {
     render(<TopBar />);
     expect(screen.getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("link", { name: "Users" })).toBeTruthy();
+  });
+
+  it("viewer_delivery sees Delivery and QA in the side nav, Selection only in the top bar, no Users", () => {
+    role = "viewer_delivery";
+    isAdmin = true;
+    team = "core";
+    render(<Nav />);
+    const links = screen.getAllByRole("link");
+    expect(links.map((a) => a.textContent)).toEqual(["QA", "Delivery"]);
+    expect(links[1].getAttribute("href")).toBe("/delivery?team=core");
+    cleanup();
+    render(<TopBar />);
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["Selection"]);
+  });
+
+  it("admin and viewer_all see Delivery plus all previous links", () => {
+    for (const r of ["admin", "viewer_all"]) {
+      role = r;
+      pathname = "/delivery";
+      render(<Nav />);
+      expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
+        "Dashboard", "People", "AI Teams", "AI Growth", "Rankings", "QA", "Delivery",
+      ]);
+      expect(screen.getByRole("link", { name: "Delivery" }).getAttribute("aria-current")).toBe("page");
+      cleanup();
+    }
+  });
+
+  it("viewer_qa sees no Delivery link", () => {
+    role = "viewer_qa";
+    render(<Nav />);
+    expect(screen.queryByRole("link", { name: "Delivery" })).toBeNull();
   });
 });

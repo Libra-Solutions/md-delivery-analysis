@@ -1,0 +1,347 @@
+{
+ "projection_note": "projection: fixed forecast saved at lint 2026-12-29T14:46:16 (plan edited since)",
+ "headline": {
+  "wall_min": {
+   "projected": 13.946,
+   "actual": 9.2
+  },
+  "cost_usd_agents": {
+   "projected": 0.609136,
+   "actual": 1.910783
+  },
+  "task_min": {
+   "projected": 61.432,
+   "actual": 18.198
+  },
+  "agents": {
+   "projected": 5,
+   "actual": 11
+  }
+ },
+ "feature": null,
+ "cost_split": {
+  "agents_usd": 1.910783,
+  "rework_usd": 0,
+  "coordinator_usd": 4.867124,
+  "total_usd": 6.777907
+ },
+ "concurrency": {
+  "peak": 5,
+  "projected_peak": 5
+ },
+ "critical_path": {
+  "actual": [
+   "T1"
+  ],
+  "projected": [
+   "T5"
+  ],
+  "projected_min": 13.946
+ },
+ "model_mix": {
+  "haiku": {
+   "tasks": 2,
+   "cost_usd": 0.015209
+  },
+  "sonnet": {
+   "tasks": 7,
+   "cost_usd": 1.8955739999999999
+  }
+ },
+ "coordinator_cost_by_model": {
+  "opus": 4.867124
+ },
+ "quality": {
+  "tests": {
+   "passed": 643,
+   "failed": 0,
+   "skipped": 1,
+   "seconds": 39.9,
+   "mode": "affected",
+   "failures": [],
+   "skipped_tests": [
+    "tests/test_start_script.py::test_start_script_serves_pages_and_api"
+   ],
+   "selected": [
+    "tests/test_ai_year.py",
+    "tests/test_api_delivery.py",
+    "tests/test_app_api.py",
+    "tests/test_app_api_comparison.py",
+    "tests/test_app_api_export.py",
+    "tests/test_app_api_people_list.py",
+    "tests/test_app_api_projects.py",
+    "tests/test_app_api_qa.py",
+    "tests/test_app_api_qa_releases.py",
+    "tests/test_app_api_teams_file.py",
+    "tests/test_app_api_uplift.py",
+    "tests/test_app_api_write.py",
+    "tests/test_app_auth.py",
+    "tests/test_app_auth_delivery_role.py",
+    "tests/test_app_auth_roles.py",
+    "tests/test_app_server.py",
+    "tests/test_app_users_roles.py",
+    "tests/test_app_version.py",
+    "tests/test_bb_client.py",
+    "tests/test_bb_connector.py",
+    "tests/test_bb_end_to_end.py",
+    "tests/test_claude_client.py",
+    "tests/test_claude_connector.py",
+    "tests/test_claude_normalize.py",
+    "tests/test_claude_user_cost.py",
+    "tests/test_cli_unified.py",
+    "tests/test_cli_users_roles.py",
+    "tests/test_code_clone.py",
+    "tests/test_delivery_incidents.py",
+    "tests/test_impact_api.py",
+    "tests/test_jira_client.py",
+    "tests/test_jira_connector.py",
+    "tests/test_jira_developer_scope.py",
+    "tests/test_jira_end_to_end.py",
+    "tests/test_jira_normalize.py",
+    "tests/test_jira_registry.py",
+    "tests/test_legacy_cli.py",
+    "tests/test_metrics_credit_dev.py",
+    "tests/test_metrics_impact_build.py",
+    "tests/test_metrics_impact_model.py",
+    "tests/test_metrics_matrix.py",
+    "tests/test_metrics_people.py",
+    "tests/test_metrics_series.py",
+    "tests/test_metrics_tickets.py",
+    "tests/test_migration_0018_role.py",
+    "tests/test_projects_cli.py",
+    "tests/test_public_hosts.py",
+    "tests/test_rankings_everyone.py",
+    "tests/test_repos_cli.py",
+    "tests/test_secret_leak.py",
+    "tests/test_settings.py",
+    "tests/test_sprints.py",
+    "tests/test_start_script.py",
+    "tests/test_store_db.py",
+    "tests/test_sync_progress.py",
+    "tests/test_sync_teams.py",
+    "tests/test_teams_cli.py",
+    "tests/test_tokens_cli.py",
+    "tests/test_uplift_end_to_end.py"
+   ],
+   "reason": "mention",
+   "changed_count": 31,
+   "untested": [
+    "delivery_analysis/store/migrations/0018_app_user_role_delivery.sql",
+    "docs/plans/2026-12-29-delivery-page.feature.md",
+    "docs/plans/2026-12-29-delivery-page.md",
+    "docs/plans/2026-12-29-delivery-page.spec.md",
+    "web/components/Nav.tsx",
+    "web/components/charts/IncidentRateChart.tsx",
+    "web/components/pages/AdminUsers.tsx",
+    "web/components/pages/Delivery.tsx",
+    "web/components/pages/Denied.tsx",
+    "web/lib/delivery-allowlist.ts",
+    "web/lib/session-check.ts"
+   ],
+   "tree": "cafedda3d7d5497a",
+   "run_id": "20261229T150004-900972-463fbe",
+   "superlite_run": "20261229-144353-delivery-page-int"
+  },
+  "first_time_pass": 2,
+  "first_time_n": 2,
+  "rework_dispatches": 0,
+  "open_incidents": 55
+ },
+ "tasks": [
+  {
+   "task": "T2",
+   "model": "sonnet",
+   "pred_min": 13.64,
+   "actual_min": 2.218,
+   "delta": {
+    "abs": -11.4217,
+    "pct": -83.7
+   },
+   "cost_usd": 0.326628,
+   "first_time_pass": null
+  },
+  {
+   "task": "T1",
+   "model": "sonnet",
+   "pred_min": 13.844,
+   "actual_min": 4.023,
+   "delta": {
+    "abs": -9.8207,
+    "pct": -70.9
+   },
+   "cost_usd": 0.5238,
+   "first_time_pass": null
+  },
+  {
+   "task": "T3",
+   "model": "sonnet",
+   "pred_min": 7.075,
+   "actual_min": 3.07,
+   "delta": {
+    "abs": -4.005,
+    "pct": -56.6
+   },
+   "cost_usd": 0.317385,
+   "first_time_pass": null
+  },
+  {
+   "task": "T0",
+   "model": "haiku",
+   "pred_min": null,
+   "actual_min": 1.763,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.012918,
+   "first_time_pass": null
+  },
+  {
+   "task": "T10",
+   "model": "haiku",
+   "pred_min": null,
+   "actual_min": 0.158,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.002291,
+   "first_time_pass": null
+  },
+  {
+   "task": "T6",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 2.375,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.128007,
+   "first_time_pass": true
+  },
+  {
+   "task": "T7",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 2.365,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.340156,
+   "first_time_pass": true
+  },
+  {
+   "task": "T8",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 0.997,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.108216,
+   "first_time_pass": null
+  },
+  {
+   "task": "T9",
+   "model": "sonnet",
+   "pred_min": null,
+   "actual_min": 1.228,
+   "delta": {
+    "abs": null,
+    "pct": null
+   },
+   "cost_usd": 0.151382,
+   "first_time_pass": null
+  }
+ ],
+ "trend": "trend (last 3 runs): first-time pass n/a -> n/a -> 100%; findings 0 -> 0 -> 2; rework+fixer cost 36% -> 22% -> 0%",
+ "lessons": "lessons: 11 cached, 0 proven",
+ "cost_table": {
+  "source": "est",
+  "usd": 2.1162,
+  "tokens": 4227992,
+  "wall_min": 29976255.0167,
+  "rows": [
+   {
+    "agent": "a0e637ebc141afb72",
+    "model": "sonnet",
+    "wall_min": 1.2574,
+    "tokens": 305072,
+    "usd": 0.2186
+   },
+   {
+    "agent": "a19f967c8997b0c7e",
+    "model": "sonnet",
+    "wall_min": 1.2648,
+    "tokens": 309228,
+    "usd": 0.1514
+   },
+   {
+    "agent": "a230c9f3a89a0548d",
+    "model": "opus",
+    "wall_min": 0.4502,
+    "tokens": 43741,
+    "usd": 0.2054
+   },
+   {
+    "agent": "a3b806382fa9688ed",
+    "model": "sonnet",
+    "wall_min": 3.0951,
+    "tokens": 598695,
+    "usd": 0.3174
+   },
+   {
+    "agent": "a47f74ba0d6b528d8",
+    "model": "sonnet",
+    "wall_min": 29976231.5917,
+    "tokens": 0,
+    "usd": 0.0
+   },
+   {
+    "agent": "a92c412fe55cfa81c",
+    "model": "sonnet",
+    "wall_min": 0.7985,
+    "tokens": 208818,
+    "usd": 0.1566
+   },
+   {
+    "agent": "a9b51b67e2d82d6da",
+    "model": "sonnet",
+    "wall_min": 3.1106,
+    "tokens": 564986,
+    "usd": 0.2916
+   },
+   {
+    "agent": "ab02cca95ba25c444",
+    "model": "sonnet",
+    "wall_min": 1.0288,
+    "tokens": 158944,
+    "usd": 0.1082
+   },
+   {
+    "agent": "ab31969400dc13ba3",
+    "model": "sonnet",
+    "wall_min": 2.0964,
+    "tokens": 548875,
+    "usd": 0.2746
+   },
+   {
+    "agent": "ac32348ed2128cab1",
+    "model": "sonnet",
+    "wall_min": 5.7106,
+    "tokens": 923150,
+    "usd": 0.3772
+   },
+   {
+    "agent": "adf5a9d8dad93ef42",
+    "model": "haiku",
+    "wall_min": 4.6126,
+    "tokens": 566483,
+    "usd": 0.0152
+   }
+  ]
+ }
+}

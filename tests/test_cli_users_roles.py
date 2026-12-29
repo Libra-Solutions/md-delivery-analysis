@@ -52,4 +52,10 @@ def test_admin_and_role_conflict(run, capsys):
 def test_role_choices_are_exactly_the_roles(run, capsys):
     with pytest.raises(SystemExit):
         run("add", "x@corp.example", "--role", "root")
-    assert app_users.ROLES == ("admin", "viewer_all", "viewer_qa")
+    assert app_users.ROLES == ("admin", "viewer_all", "viewer_qa", "viewer_delivery")
+
+
+def test_cli_add_delivery(run, capsys):
+    assert run("add", "d@corp.example", "--role", "viewer_delivery") == 0
+    assert "as viewer_delivery" in capsys.readouterr().out
+    assert "d@corp.example  (viewer_delivery, must change password)" in _users(run, capsys)

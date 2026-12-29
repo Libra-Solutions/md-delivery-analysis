@@ -1,0 +1,78 @@
+"""Delivery page: serious incidents per 5 merged PRs, 4-week rolling, by local week."""
+from __future__ import annotations
+
+import sqlite3
+from collections import Counter
+from datetime import date, timedelta, tzinfo
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from delivery_analysis.metrics.window import local_day, week_start
+from delivery_analysis.store.db import remembered
+
+DEFAULT_PRIORITIES = ("Highest", "High")
+ROLLING_WEEKS = 4
+
+
+def incident_priorities(environ: Mapping[str, str]) -> List[str]:
+    """The Jira priorities that make a Defect an incident (`INCIDENT_PRIORITIES`, comma-separated)."""
+    names = [name.strip() for name in environ.get("INCIDENT_PRIORITIES", "").split(",")]
+    return [name for name in names if name] or list(DEFAULT_PRIORITIES)
+
+
+def incidents_weekly(
+    conn: sqlite3.Connection,
+    today: date,
+    tz: tzinfo,
+    weeks: int = 52,
+    per: int = 5,
+    priorities: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """The `weeks` full local weeks before the one containing `today`, oldest first."""
+    if not 4 <= weeks <= 156:
+        raise ValueError("weeks must be between 4 and 156.")
+    if not 1 <= per <= 10000:
+        raise ValueError("per must be between 1 and 10000.")
+    names = tuple(priorities or DEFAULT_PRIORITIES)
+    key = ("delivery_incidents", today, tz, weeks, per, names)
+    return remembered(conn, key, lambda: _build(conn, today, tz, weeks, per, names))
+
+
+def _build(
+    conn: sqlite3.Connection, today: date, tz: tzinfo, weeks: int, per: int, names: Sequence[str]
+) -> Dict[str, Any]:
+    marks = ",".join("?" * len(names))
+    incidents = _by_week(conn.execute(
+        "SELECT w.created_at FROM work_item w JOIN property p "
+        "ON p.record_kind = 'work_item' AND p.record_id = w.source_id AND p.name = 'priority' "
+        "WHERE w.source = 'jira' AND w.project = 'MD' AND w.type = 'Defect' AND upper(coalesce(w.status, '')) != 'DISREGARD' "
+        f"AND p.value IN ({marks})",
+        tuple(names),
+    ), tz)
+    merged = _by_week(conn.execute(
+        "SELECT merged_at FROM change_request WHERE source = 'bitbucket' AND state = 'MERGED'"
+    ), tz)
+
+    first = week_start(today) - timedelta(weeks=weeks)
+    rows: List[Dict[str, Any]] = []
+    for index in range(weeks):
+        week = first + timedelta(weeks=index)
+        span = [week - timedelta(weeks=back) for back in range(ROLLING_WEEKS)]
+        total = sum(merged[w] for w in span)
+        rows.append({
+            "week": week.isoformat(),
+            "merged_prs": merged[week],
+            "incidents": incidents[week],
+            "rate": round(sum(incidents[w] for w in span) / total * per, 2) if total else None,
+        })
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+    return {
+        "weeks": weeks,
+        "per": per,
+        "priorities": list(names),
+        "rows": rows,
+        "notes": [f"Incidents = MD Defects with priority {listed}, by created week."],
+    }
+
+
+def _by_week(cursor: sqlite3.Cursor, tz: tzinfo) -> Counter:
+    return Counter(week_start(local_day(stamp, tz)) for (stamp,) in cursor if stamp)
