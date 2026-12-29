@@ -222,6 +222,8 @@ The hosted app asks everyone to sign in with an email and password, and only peo
 | `ATLASSIAN`, `ATLASSIAN_EMAIL`, `JIRA_BASE_URL`, `BITBUCKET`, `BITBUCKET_WORKSPACE`, `ANTHROPIC`, `ANTHROPIC_ADMIN` | As in `.env.example`, ideally Key Vault references |
 | `LOGIN_REQUIRED` | Optional. `1` forces the sign-in on (also on a laptop), `0` turns it off. Default: on when `PUBLIC_HOSTS` is set |
 | `LOG_LEVEL` | Optional. `INFO` (default) logs each refresh, each repository or project synced with its counts, Bitbucket budget use and rate-limit waits; `DEBUG` adds per-batch detail. Credential values are replaced with `***` |
+| `BACKFILL_DAYS` | Optional. A whole number from 1 to 3650, for example `400`: at start, fetches that many days (here a year and more) of Jira and Bitbucket history in the background, skipping what is stored. Its output is prefixed `backfill:` in the console log. Remove the setting once it is done |
+| `BACKFILL_MAX_HOURS` | Optional. Time limit for that backfill. Default `8` |
 
 `delivery-analysis serve` writes sync progress to stdout, so it appears in the container console log (in Azure, `AppServiceConsoleLogs` in Log Analytics). A quiet stretch during a sync is explained by a `still syncing` line every minute, a `rate limited ... waiting` line, or a `stopped early` reason on the repository's summary line.
 

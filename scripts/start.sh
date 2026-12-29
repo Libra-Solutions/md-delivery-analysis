@@ -10,6 +10,11 @@
 #              (default: /app/web-server in the image, else web/.next/standalone)
 #   DA_CMD     command that runs the CLI (default: delivery-analysis)
 #   INTERNAL_API_TOKEN  secret shared by the two processes (default: random per start)
+#   BACKFILL_DAYS       optional, 1-3650: once the app is up, fetch that many days of history in the
+#              background (for hosts without a console). Stored history is skipped and the backfill
+#              holds the sync lock, so a restart running it again is safe. Its end, good or bad,
+#              never stops the container.
+#   BACKFILL_MAX_HOURS  time limit for that backfill (default 8)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -39,9 +44,10 @@ export INTERNAL_API_TOKEN="${INTERNAL_API_TOKEN:-$(od -An -N32 -tx1 /dev/urandom
 BIND_HOST=127.0.0.1 $DA_CMD serve --no-browser --port "$API_PORT" --origin-port "$PORT" &
 API_PID=$!
 WEB_PID=""
+BACKFILL_PID=""
 
 stop_all() {
-  for pid in "$API_PID" "$WEB_PID"; do
+  for pid in "$API_PID" "$WEB_PID" "$BACKFILL_PID"; do
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null; fi
   done
 }
@@ -64,6 +70,17 @@ fi
 
 (cd "$WEB_DIR" && HOSTNAME=0.0.0.0 PORT="$PORT" exec node server.js) &
 WEB_PID=$!
+
+# Not listed in `wait -n` below. Process substitution (not a pipe) keeps $! the backfill's own PID.
+if [ -n "${BACKFILL_DAYS:-}" ]; then
+  if [[ "$BACKFILL_DAYS" =~ ^[1-9][0-9]{0,3}$ ]] && [ "$BACKFILL_DAYS" -le 3650 ]; then
+    $DA_CMD backfill --days "$BACKFILL_DAYS" --until-done --max-hours "${BACKFILL_MAX_HOURS:-8}" \
+      > >(sed -u 's/^/backfill: /') 2>&1 &
+    BACKFILL_PID=$!
+  else
+    echo "start.sh: BACKFILL_DAYS must be a whole number from 1 to 3650; backfill skipped" >&2
+  fi
+fi
 
 wait -n "$API_PID" "$WEB_PID"
 status=$?
