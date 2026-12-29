@@ -12,10 +12,13 @@ def data_version(ctx: AppContext) -> str:
 
     While a background refresh runs, the token from before it started is kept (unless a write
     happens), so caches keyed by it stay valid mid-sync and turn over once, when the refresh ends.
+    The token also turns over each day in the report time zone, even mid-sync, since some pages
+    (weekly series and the like) depend on today's date.
     """
+    today = ctx.today().isoformat()
     held = ctx.last_version
-    if held is not None and held[0] == ctx.write_count and ctx.worker.state().get("running"):
-        return held[1]
+    if held is not None and held[:2] == (ctx.write_count, today) and ctx.worker.state().get("running"):
+        return held[2]
     conn = connect(ctx.db_path)
     try:
         states = list_sync_states(conn)
@@ -26,6 +29,7 @@ def data_version(ctx: AppContext) -> str:
     parts = sorted(parts)
     parts.append(f"refresh={finished}")
     parts.append(f"writes={ctx.started_at}:{ctx.write_count}")
+    parts.append(f"day={today}")
     version = hashlib.sha1("\n".join(parts).encode()).hexdigest()[:12]
-    ctx.last_version = (ctx.write_count, version)
+    ctx.last_version = (ctx.write_count, today, version)
     return version
