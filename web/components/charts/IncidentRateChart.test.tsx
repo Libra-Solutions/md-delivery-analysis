@@ -48,6 +48,13 @@ describe("IncidentRateChart", () => {
     expect(labels(container)).toEqual(["0.30", "0.40", "0.50", "1.00", "0.60"]);
   });
 
+  it("draws the value labels vertically, so neighbouring ones cannot overlap", () => {
+    const { container } = render(<IncidentRateChart per={5} rows={rows([0.1, 0.12, 0.26, 0.3, 0.31, 0.3])} />);
+    const texts = Array.from(container.querySelectorAll(".recharts-label-list text"));
+    expect(texts).toHaveLength(5);
+    for (const text of texts) expect(text.getAttribute("transform")).toMatch(/^rotate\(-90[ ,]/);
+  });
+
   it("renders one rate point labelled 0.50", () => {
     const { container } = render(
       <IncidentRateChart per={5} rows={[{ week: "2026-12-21", merged_prs: 50, incidents: 1, rate: 0.5 }]} />,

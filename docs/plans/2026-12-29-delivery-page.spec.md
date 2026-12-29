@@ -62,3 +62,10 @@ flowchart LR
   G --> P
   G --> Q[/qa page/]
 ```
+
+## Addendum (2026-12-29, live data)
+
+| # | Check |
+|---|---|
+| A14 | Weeks before the first week with any merged PR are not returned. `rate` is null for a week unless all 4 weeks of its window fall on or after the first *full* week of PR data (the week after the week holding the earliest merged PR). A note names the week PR data starts. With no merged PRs at all, rows are returned as before with null rates. |
+| A15 | Value labels on the last 5 rate points are drawn vertically (rotated -90°) so neighbouring labels never overlap. |

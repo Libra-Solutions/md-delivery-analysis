@@ -1,7 +1,7 @@
 "use client";
 
 import type { JSX } from "react";
-import { CartesianGrid, ComposedChart, LabelList, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, ComposedChart, LabelList, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, type LabelProps } from "recharts";
 import { seriesColour } from "@/components/charts/Charts";
 
 export type Row = { week: string; merged_prs: number; incidents: number; rate: number | null };
@@ -11,6 +11,17 @@ const LABELLED_POINTS = 5;
 /** "2026-12-21" -> "Dec". UTC so the browser's zone cannot move the week into another month. */
 const month = (week: string) =>
   new Date(week + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+
+/** Reads upward from just above the point, so the labels of neighbouring weeks cannot overlap. */
+const verticalLabel = ({ x, y, value }: LabelProps) =>
+  value === undefined ? null : (
+    <text
+      x={x} y={y} transform={`rotate(-90 ${x} ${y})`} textAnchor="start" dominantBaseline="central"
+      fontSize={11} fill={seriesColour(0)}
+    >
+      {value}
+    </text>
+  );
 
 export function IncidentRateChart({ rows, per }: { rows: Row[]; per: number }): JSX.Element {
   const rateName = `Bad + worst per ${per} PRs, 4-week rolling`;
@@ -25,7 +36,7 @@ export function IncidentRateChart({ rows, per }: { rows: Row[]; per: number }): 
   return (
     <div role="img" aria-label={`${rateName}; ${mergedName}`}>
       <ResponsiveContainer width="100%" height={360}>
-        <ComposedChart data={data} margin={{ top: 20, right: 8, left: 0, bottom: 0 }}>
+        <ComposedChart data={data} margin={{ top: 44, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} />
           <XAxis dataKey="week" ticks={monthStarts} tickFormatter={month} />
           <YAxis
@@ -42,7 +53,7 @@ export function IncidentRateChart({ rows, per }: { rows: Row[]; per: number }): 
             yAxisId="left" type="monotone" dataKey="rate" name={rateName} stroke={seriesColour(0)} strokeWidth={2}
             dot={{ r: 2 }} connectNulls={false} isAnimationActive={false}
           >
-            <LabelList dataKey="label" position="top" />
+            <LabelList dataKey="label" position="top" content={verticalLabel} />
           </Line>
           <Line
             yAxisId="right" type="monotone" dataKey="merged_prs" name={mergedName} stroke={seriesColour(1)}

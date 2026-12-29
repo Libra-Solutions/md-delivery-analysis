@@ -18,6 +18,8 @@ def make(tmp_path, environ=None):
     conn = db.connect(path)
     db.migrate(conn)
     pr(conn, 1, "acc-ann", "MERGED", "2026-12-22T15:00:00Z", "2026-12-22T15:00:00Z")
+    # PR history older than the window, so every shown week is returned with a rate.
+    pr(conn, 2, "acc-ann", "MERGED", "2025-01-07T15:00:00Z", "2025-01-07T15:00:00Z")
     put(conn, "work_item", source="jira", source_id="md1", project="MD", key="MD-1", type="Defect",
         status="To Do", created_at="2026-12-23T15:00:00Z")
     prop(conn, "work_item", "md1", "priority", "Critical")

@@ -44,25 +44,43 @@ def _build(
     incidents, merged = (_by_week(found, tz) for found in stamps)
 
     first = week_start(today) - timedelta(weeks=weeks)
+    first_week = _first_pr_week(conn, tz)
     rows: List[Dict[str, Any]] = []
     for index in range(weeks):
         week = first + timedelta(weeks=index)
+        if first_week and week < first_week:
+            continue
         span = [week - timedelta(weeks=back) for back in range(ROLLING_WEEKS)]
         total = sum(merged[w] for w in span)
+        # The week PR data starts in is partial: a rate needs the whole window after it.
+        complete = first_week is not None and span[-1] > first_week
         rows.append({
             "week": week.isoformat(),
             "merged_prs": merged[week],
             "incidents": incidents[week],
-            "rate": round(sum(incidents[w] for w in span) / total * per, 2) if total else None,
+            "rate": round(sum(incidents[w] for w in span) / total * per, 2) if complete and total else None,
         })
     listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+    notes = [f"Incidents = MD Defects with priority {listed}, by created week."]
+    if first_week and first_week > first:
+        notes.append(
+            f"Pull request data starts the week of {first_week:%d %b %Y}; the rate starts once four full weeks are in."
+        )
     return {
         "weeks": weeks,
         "per": per,
         "priorities": list(names),
         "rows": rows,
-        "notes": [f"Incidents = MD Defects with priority {listed}, by created week."],
+        "notes": notes,
     }
+
+
+def _first_pr_week(conn: sqlite3.Connection, tz: tzinfo) -> Optional[date]:
+    """The local week of the earliest merged PR, however long before the window."""
+    (stamp,) = conn.execute(
+        "SELECT min(merged_at) FROM change_request WHERE source = 'bitbucket' AND state = 'MERGED'"
+    ).fetchone()
+    return week_start(local_day(stamp, tz)) if stamp else None
 
 
 def _source_stamps(
