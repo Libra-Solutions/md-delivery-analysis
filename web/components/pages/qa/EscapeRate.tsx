@@ -21,10 +21,10 @@ function RateToken({ rate, band }: { rate: number | null; band: string | null })
   return <Token label={fmt(rate, "ratio")} color={band ? BAND_COLOUR[band] : "default"} data-band={band ?? ""} />;
 }
 
-function Stat({ value, label }: { value: ReactNode; label: string }) {
+function Stat({ value, label, plain = false }: { value: ReactNode; label: string; plain?: boolean }) {
   return (
     <VStack gap={0.5}>
-      {typeof value === "string" ? <Text type="large" weight="bold" as="span">{value}</Text> : value}
+      {plain ? value : <Text type="large" weight="bold" as="span">{value}</Text>}
       <Text type="supporting" as="span">{label}</Text>
     </VStack>
   );
@@ -32,14 +32,14 @@ function Stat({ value, label }: { value: ReactNode; label: string }) {
 
 export function EscapeRate({ data, onDrill }: { data: ReleasesData; onDrill: (d: Drill) => void }) {
   const majors: MajorRow[] = data.majors ?? [];
-  const completed = majors.filter((m) => !m.current);
   const totals = data.totals;
-  const sum = (f: (m: MajorRow) => number) => completed.reduce((a, m) => a + f(m), 0);
-  const flat = (f: (m: MajorRow) => string[]) => completed.flatMap(f);
+  const current = majors.find((m) => m.current);
 
-  const count = (n: number, title: string, kind: Drill["kind"], keys: string[]): ReactNode =>
+  const count = (n: number, title: string, kind: Drill["kind"], keys: string[], caughtIn?: string[]): ReactNode =>
     n > 0 && keys.length > 0 ? (
-      <Link href="#qa-detail" onClick={(e) => { e.preventDefault(); onDrill({ title, kind, keys }); }}>{String(n)}</Link>
+      <Link href="#qa-detail" onClick={(e) => { e.preventDefault(); onDrill({ title, kind, keys, majors: caughtIn }); }}>
+        {String(n)}
+      </Link>
     ) : (
       String(n)
     );
@@ -48,32 +48,37 @@ export function EscapeRate({ data, onDrill }: { data: ReleasesData; onDrill: (d:
     caught: number; caught_keys: string[]; escaped: number; escaped_keys: string[];
     warranty_yes: number; warranty_yes_keys: string[]; pending: number; pending_keys: string[];
     rate: number | null; band: string | null;
-  }): ReactNode[] => [
+  }, caughtIn: string[]): ReactNode[] => [
     label,
-    count(m.caught, `${label} · bugs caught`, "caught", m.caught_keys),
+    count(m.caught, `${label} · bugs caught`, "caught", m.caught_keys, caughtIn),
     count(m.escaped, `${label} · escaped`, "defects", m.escaped_keys),
     count(m.warranty_yes, `${label} · warranty Yes`, "defects", m.warranty_yes_keys),
     count(m.pending, `${label} · pending warranty`, "defects", m.pending_keys),
     <RateToken key="rate" rate={m.rate} band={m.band} />,
   ];
 
-  const rows = majors.map((m) => row(m.current ? `${m.major} (current)` : m.major, m));
-  const totalRow = row("Completed windows", {
-    caught: totals?.caught ?? 0, caught_keys: flat((m) => m.caught_keys),
-    escaped: totals?.escaped ?? 0, escaped_keys: flat((m) => m.escaped_keys),
-    warranty_yes: sum((m) => m.warranty_yes), warranty_yes_keys: flat((m) => m.warranty_yes_keys),
-    pending: sum((m) => m.pending), pending_keys: flat((m) => m.pending_keys),
-    rate: totals?.rate ?? null, band: totals?.band ?? null,
-  });
+  const rows = majors.map((m) =>
+    row(m.current ? `${m.major} (current)` : m.major, m, m.caught_keys.map(() => m.major)),
+  );
+  const totalRow = row("Completed windows", totals, totals.caught_majors);
 
   const cats = majors.map((m) => m.major);
   return (
     <VStack gap={3}>
       <HStack gap={6} wrap="wrap">
-        <Stat value={String(completed.length)} label="Majors tracked" />
-        <Stat value={String(totals?.caught ?? 0)} label="Bugs caught" />
-        <Stat value={String(totals?.escaped ?? 0)} label="Escaped defects" />
-        <Stat value={<RateToken rate={totals?.rate ?? null} band={totals?.band ?? null} />} label="Overall escape rate" />
+        <Stat
+          value={String(totals.majors_tracked)}
+          label={current ? `Majors tracked, plus ${current.major} (current)` : "Majors tracked"}
+        />
+        <Stat
+          value={count(totals.caught, "Completed windows · bugs caught", "caught", totals.caught_keys, totals.caught_majors)}
+          label="Bugs caught"
+        />
+        <Stat
+          value={count(totals.escaped, "Completed windows · escaped", "defects", totals.escaped_keys)}
+          label={`Escaped defects (${totals.warranty_yes} with Warranty = Yes)`}
+        />
+        <Stat value={<RateToken rate={totals.rate} band={totals.band} />} label="Overall escape rate" plain />
       </HStack>
 
       <Card padding={4}>
@@ -116,8 +121,8 @@ export function EscapeRate({ data, onDrill }: { data: ReleasesData; onDrill: (d:
           </Table>
           <Text type="supporting">
             Each major release covers its window, from the X.Y.0 release date to the next major's date, patches included.
-            Escaped = defects created in that window. Caught = tickets linked to the release's regression trackers, plus their
-            sub-tasks. Escape rate = escaped ÷ (caught + escaped). Bands: red at 45% or more, amber 25% to 45%, green below 25%.
+            Escaped = defects created in that window. Caught = tickets linked to the release's regression trackers, plus the
+            trackers' sub-tasks. Escape rate = escaped ÷ (caught + escaped). Bands: red at 45% or more, amber 25% to 45%, green below 25%.
             The current major is still open, so it is left out of the Completed windows total.
           </Text>
         </VStack>

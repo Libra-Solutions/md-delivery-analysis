@@ -153,13 +153,14 @@ function SprintQa() {
 const VIEWS = [
   { value: "defects", label: "Defects by release" },
   { value: "escape", label: "Escape rate" },
-  { value: "sprint", label: "Sprint QA" },
+  { value: "sprints", label: "Sprint QA" },
 ] as const;
 
 export function Qa() {
   const params = useSearchParams();
   const setParam = useSetParam();
-  const requested = params.get("view");
+  const raw = params.get("view");
+  const requested = raw === "sprint" ? "sprints" : raw; // links made before the spec's `sprints` name
   const view = VIEWS.some((v) => v.value === requested) ? (requested as string) : "defects";
   const [drill, setDrill] = useState<Drill | null>(null);
   const rel = useApi("/api/qa/releases");
@@ -171,7 +172,7 @@ export function Qa() {
   };
 
   let body: ReactNode;
-  if (view === "sprint") body = <SprintQa />;
+  if (view === "sprints") body = <SprintQa />;
   else if (rel.error) body = <Banner status="error" title={"Could not load release data: " + (rel.error as Error).message} />;
   else if (!data) body = <Text type="supporting">Loading…</Text>;
   else

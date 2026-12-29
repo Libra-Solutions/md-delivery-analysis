@@ -12,20 +12,20 @@ import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } f
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { StackedBarChart } from "@/components/charts/Charts";
-import type { DefectRow, Drill, ReleaseRow, ReleasesData } from "./types";
+import type { Drill, ReleasesData, WindowSummary } from "./types";
 
 type Mode = "every" | "major";
-type Group = { name: string; keys: string[]; sp: number; current: boolean };
+type Group = { name: string; keys: string[]; sp: number; current: boolean; by_origin: Record<string, number> };
 
-const sumSp = (rows: DefectRow[]) => rows.reduce((a, d) => a + (d.sp ?? 0), 0);
 const spText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-const share = (n: number, total: number) => (total ? Math.round((n / total) * 100) + "%" : "–");
+const share = (r: number | null) => (r === null ? "–" : Math.round(r * 100) + "%");
 
-function Stat({ value, label }: { value: string; label: string }) {
+function Stat({ value, label, note }: { value: ReactNode; label: string; note?: string }) {
   return (
     <VStack gap={0.5}>
       <Text type="large" weight="bold" as="span">{value}</Text>
       <Text type="supporting" as="span">{label}</Text>
+      {note && <Text type="supporting" as="span">{note}</Text>}
     </VStack>
   );
 }
@@ -67,12 +67,9 @@ function Tbl({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
 
 export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDrill: (d: Drill) => void }) {
   const [mode, setMode] = useState<Mode>("every");
-  const releases: ReleaseRow[] = data.releases;
-  const majorNames = useMemo(() => Array.from(new Set(releases.map((r) => r.major))), [releases]);
-  const [open, setOpen] = useState<string[]>(majorNames);
-
-  const placed: DefectRow[] = data.defects.filter((d) => d.release !== null);
-  const total = placed.length;
+  const familyNames = useMemo(() => data.families.map((f) => f.major), [data.families]);
+  const [open, setOpen] = useState<string[]>(familyNames);
+  const k = data.kpis;
 
   const count = (text: string, title: string, keys: string[]): ReactNode =>
     keys.length ? (
@@ -89,60 +86,42 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
       text
     );
 
-  const tally = (pick: (d: DefectRow) => string) => {
-    const m = new Map<string, DefectRow[]>();
-    for (const d of placed) m.set(pick(d), [...(m.get(pick(d)) ?? []), d]);
-    return Array.from(m.entries()).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-  };
-  const byOrigin = tally((d) => d.origin || "Unknown");
-  const byStatus = tally((d) => d.status || "Unknown");
-  const originShare = (name: string) => share(byOrigin.find(([o]) => o === name)?.[1].length ?? 0, total);
-
-  const top = releases.reduce<ReleaseRow | null>((a, r) => (r.defects > (a?.defects ?? 0) ? r : a), null);
-
-  const everyGroups: Group[] = releases.map((r) => ({
-    name: r.name,
-    keys: r.defect_keys,
-    sp: r.sp ?? 0,
-    current: r.current,
-  }));
-  const majorGroups: Group[] = majorNames.map((m) => {
-    const rows = placed.filter((d) => d.major === m);
-    return {
-      name: m,
-      keys: rows.map((d) => d.key),
-      sp: sumSp(rows),
-      current: releases.some((r) => r.major === m && r.current),
-    };
+  const toGroup = (name: string, w: WindowSummary & { current: boolean }): Group => ({
+    name, keys: w.defect_keys, sp: w.sp, current: w.current, by_origin: w.by_origin,
   });
+  const everyGroups: Group[] = data.releases.map((r) => toGroup(r.name, r));
+  const majorGroups: Group[] = data.majors.map((m) => toGroup(m.major, m));
   const chartGroups = mode === "major" ? majorGroups : everyGroups;
   const label = (g: Group) => g.name + (g.current ? " (current)" : "");
-  const bucket = (g: Group) => new Set(g.keys);
-  const series = byOrigin.map(([origin]) => ({
-    label: origin,
-    values: chartGroups.map((g) => {
-      const keys = bucket(g);
-      return placed.filter((d) => (d.origin || "Unknown") === origin && keys.has(d.key)).length;
-    }),
-  }));
+  const origins = data.by_origin.map((o) => o.name);
+  const series = origins.map((origin) => ({ label: origin, values: chartGroups.map((g) => g.by_origin[origin] ?? 0) }));
 
-  const families = majorNames.map((m) => ({
-    major: m,
-    group: majorGroups.find((g) => g.name === m) as Group,
-    patches: everyGroups.filter((_, i) => releases[i].major === m),
+  const byRelease = new Map(everyGroups.map((g) => [g.name, g]));
+  const families = data.families.map((f) => ({
+    major: f.major,
+    group: toGroup(f.major, f),
+    patches: f.releases.map((n) => byRelease.get(n)).filter((g): g is Group => Boolean(g)),
   }));
-  const allOpen = open.length === majorNames.length;
-
+  const allOpen = open.length === familyNames.length;
+  const top = mode === "major" ? k.top_major : k.top_release;
   const note = data.before_first_window.length;
 
   return (
+
     <VStack gap={3}>
       <HStack gap={6} wrap="wrap">
-        <Stat value={String(total)} label="Defects" />
-        <Stat value={spText(sumSp(placed))} label="Story points" />
-        <Stat value={originShare("MoveDocs")} label="MoveDocs" />
-        <Stat value={originShare("C3")} label="C3" />
-        <Stat value={top && top.defects ? `${top.name} (${top.defects})` : "–"} label="Most defects" />
+        <Stat value={count(String(k.total), "All defects in release windows", k.total_keys)} label="Defects" />
+        <Stat
+          value={spText(k.sp)}
+          label="Story points"
+          note={k.sp_per_defect === null ? undefined : `avg ${k.sp_per_defect} SP per defect`}
+        />
+        <Stat value={count(share(k.movedocs_share), "Origin · MoveDocs", k.movedocs_keys)} label="MoveDocs" />
+        <Stat value={count(share(k.c3_share), "Origin · C3", k.c3_keys)} label="C3" />
+        <Stat
+          value={top ? count(`${top.name} (${top.defects})`, top.name + " · defects", top.defect_keys) : "–"}
+          label={mode === "major" ? "Most defects (major)" : "Most defects (release)"}
+        />
       </HStack>
 
       <Panel title="Defects by release" subtitle="Created in each release window, stacked by origin">
@@ -159,13 +138,16 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
         <Panel title="By origin">
           <Tbl
             headers={["Origin", "Defects"]}
-            rows={byOrigin.map(([o, rows]) => [o, count(String(rows.length), "Origin · " + o, rows.map((d) => d.key))])}
+            rows={data.by_origin.map((o) => [o.name, count(String(o.count), "Origin · " + o.name, o.keys)])}
           />
+          {data.other_origins.length > 0 && (
+            <Text type="supporting">Other groups these Jira origins: {data.other_origins.join(", ")}.</Text>
+          )}
         </Panel>
         <Panel title="By status">
           <Tbl
             headers={["Status", "Defects"]}
-            rows={byStatus.map(([s, rows]) => [s, count(String(rows.length), "Status · " + s, rows.map((d) => d.key))])}
+            rows={data.by_status.map((t) => [t.name, count(String(t.count), "Status · " + t.name, t.keys)])}
           />
         </Panel>
       </HStack>
@@ -178,7 +160,7 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
           </SegmentedControl>
           {mode === "every" && (
             <>
-              <Button label="Expand all" onClick={() => setOpen(majorNames)} isDisabled={allOpen} />
+              <Button label="Expand all" onClick={() => setOpen(familyNames)} isDisabled={allOpen} />
               <Button label="Collapse all" onClick={() => setOpen([])} isDisabled={open.length === 0} />
             </>
           )}

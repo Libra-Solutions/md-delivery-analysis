@@ -36,7 +36,7 @@ afterEach(() => { cleanup(); view = ""; setParam.mockClear(); });
 
 describe("Qa", () => {
   it("shows_fail_rate_by_sprint", () => {
-    view = "sprint";
+    view = "sprints";
     render(<Qa />);
     expect(screen.getAllByText("S1").length).toBe(2);
     expect(screen.getAllByText("S2 (in progress)").length).toBe(2);
@@ -48,7 +48,7 @@ describe("Qa", () => {
   });
 
   it("csv_link_keeps_filters", () => {
-    view = "sprint";
+    view = "sprints";
     render(<Qa />);
     expect(screen.getByRole("link", { name: "Download CSV" })).toHaveAttribute("href", "/api/qa/export.csv?team=t1&window=30d");
   });
@@ -70,11 +70,17 @@ describe("Qa", () => {
   it("clicking_tab_sets_view_param", () => {
     render(<Qa />);
     fireEvent.click(screen.getByRole("tab", { name: "Sprint QA" }));
-    expect(setParam).toHaveBeenCalledWith("view", "sprint");
+    expect(setParam).toHaveBeenCalledWith("view", "sprints");
+  });
+
+  it("old_sprint_view_link_still_opens_sprint_qa", () => {
+    view = "sprint";
+    render(<Qa />);
+    expect(screen.getByRole("tab", { name: "Sprint QA" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("sprint_tab_drops_regression_panel", () => {
-    view = "sprint";
+    view = "sprints";
     render(<Qa />);
     expect(screen.queryByText("Regression bugs by release")).toBeNull();
   });
