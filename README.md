@@ -87,6 +87,17 @@ pattern are constants at the top of `delivery_analysis/metrics/qa.py`. `/api/qa/
 same tables. **Save as PDF** on the page prints a clean copy (no menu, light colours, one chart per page
 section) through the browser's print dialog.
 
+## Delivery page
+
+`/delivery` shows one weekly chart: **bad + worst incidents per N merged PRs, 4-week rolling** (solid line,
+left axis) against **merged PRs per week** (dotted line, right axis). An incident is an MD `Defect` (not
+DISREGARD) with Jira priority Highest or High, counted by the week it was created; set
+`INCIDENT_PRIORITIES` (comma-separated) to change the priorities. Merged PRs are Bitbucket pull requests by
+merge week. The rate for a week is incidents in that week and the three before it, divided by merged PRs in
+the same four weeks, times N. The slider picks N (1–100, default 5) and keeps it in the URL (`?per=10`).
+The series ends at the last full week. API: `GET /api/delivery/incidents?weeks=52&per=5` (weeks 4–156,
+per 1–10000, anything else is 400). The `viewer_delivery` role sees this page and the QA pages only.
+
 ## Quick start
 
 You need [uv](https://docs.astral.sh/uv/) and `git`. The project pins **Python 3.13** because the tree-sitter packages have no wheels for newer versions yet; the package supports 3.9 and later and falls back to flat file weights without tree-sitter.
@@ -195,7 +206,7 @@ The hosted app asks everyone to sign in with an email and password, and only peo
 - **First administrator.** On its first start with login on, the app creates `admin@localhost` with a one-time password and prints it to the console log (in Azure, `AppServiceConsoleLogs` in Log Analytics: search for `Created the administrator`). Sign in with it and choose your own password (at least 12 characters). It is printed only while no administrator exists. Or, from the container console, run `delivery-analysis users add you@company.com --admin`.
 - **Everyone else.** The administrator adds people on the **Users** page (`/admin/users`). Each new person gets a one-time password, shown once, to pass on; they choose their own at first sign-in. **Reset** gives a new one-time password and signs the person out; **Remove** takes them off the list and signs them out at once. Emails are compared case-insensitively.
 - Anyone else sees "Wrong email or password, or this email is not authorised". A signed-in person who is not the administrator sees a "Not authorised" page on `/admin/*`, and every `/api/*` call is refused by FastAPI itself (401 signed out, 403 not allowed), not only hidden in the pages.
-- **Roles.** Each person has one role: `admin` (everything, including Admin), `viewer_all` (the default: every page except Admin) and `viewer_qa` (only the QA pages, Selection and their own password; everything else is refused with "You are not authorised to view this."). The administrator picks the role on the **Users** page. From the console: `delivery-analysis users add qa@corp.example --role viewer_qa`; `--admin` is shorthand for `--role admin`, and combining `--admin` with another role is an error.
+- **Roles.** Each person has one role: `admin` (everything, including Admin), `viewer_all` (the default: every page except Admin), `viewer_qa` (only the QA pages, Selection and their own password; everything else is refused with "You are not authorised to view this.") and `viewer_delivery` (the Delivery page plus everything `viewer_qa` sees; they land on `/delivery`). The administrator picks the role on the **Users** page. From the console: `delivery-analysis users add qa@corp.example --role viewer_qa`; `--admin` is shorthand for `--role admin`, and combining `--admin` with another role is an error.
 - **Bootstrap administrator.** Instead of the printed `admin@localhost` password, set the App Service settings `BOOTSTRAP_ADMIN_EMAIL` (for example `admin@corp.example`) and `BOOTSTRAP_ADMIN_PASSWORD` (a short password such as `admin` works but is weak, so set a strong one on the hosted app or change it after the first sign-in). At start-up the app creates that administrator only when no admin exists yet; it never changes an existing account. Remove the password setting once you have signed in.
 - From the console: `delivery-analysis users list` (shows each role), `users reset EMAIL`, `users remove EMAIL`.
 - Sessions last 7 days and are stored in the database (only a hash of the cookie). Five wrong passwords for one email lock it for 15 minutes.
@@ -211,6 +222,8 @@ The hosted app asks everyone to sign in with an email and password, and only peo
 | `ATLASSIAN`, `ATLASSIAN_EMAIL`, `JIRA_BASE_URL`, `BITBUCKET`, `BITBUCKET_WORKSPACE`, `ANTHROPIC`, `ANTHROPIC_ADMIN` | As in `.env.example`, ideally Key Vault references |
 | `LOGIN_REQUIRED` | Optional. `1` forces the sign-in on (also on a laptop), `0` turns it off. Default: on when `PUBLIC_HOSTS` is set |
 | `LOG_LEVEL` | Optional. `INFO` (default) logs each refresh, each repository or project synced with its counts, Bitbucket budget use and rate-limit waits; `DEBUG` adds per-batch detail. Credential values are replaced with `***` |
+| `BACKFILL_DAYS` | Optional. A whole number from 1 to 3650, for example `400`: at start, fetches that many days (here a year and more) of Jira and Bitbucket history in the background, skipping what is stored. Its output is prefixed `backfill:` in the console log. Remove the setting once it is done |
+| `BACKFILL_MAX_HOURS` | Optional. Time limit for that backfill. Default `8` |
 
 `delivery-analysis serve` writes sync progress to stdout, so it appears in the container console log (in Azure, `AppServiceConsoleLogs` in Log Analytics). A quiet stretch during a sync is explained by a `still syncing` line every minute, a `rate limited ... waiting` line, or a `stopped early` reason on the repository's summary line.
 

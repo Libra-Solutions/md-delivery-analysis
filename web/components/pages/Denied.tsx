@@ -14,7 +14,10 @@ import { signOut as endSession } from "@/lib/session";
 export function DeniedView() {
   const write = useWrite();
   const me = useApi("/api/auth/me").data as { role?: string | null } | undefined;
-  const isQa = me?.role === "viewer_qa";
+  const back =
+    me?.role === "viewer_qa" ? { href: "/qa", label: "Back to QA" }
+    : me?.role === "viewer_delivery" ? { href: "/delivery", label: "Back to Delivery" }
+    : { href: "/", label: "Back to the dashboard" };
   const [error, setError] = useState<string | null>(null);
   const signOut = async () => {
     setError(null);
@@ -30,7 +33,7 @@ export function DeniedView() {
       {error && <Banner status="error" title={error} />}
       <Text as="p">Your account is not authorised to view this page.</Text>
       <HStack gap={3} align="center">
-        <Link as={NextLink} href={isQa ? "/qa" : "/"}>{isQa ? "Back to QA" : "Back to the dashboard"}</Link>
+        <Link as={NextLink} href={back.href}>{back.label}</Link>
         <Button label="Sign out" variant="secondary" onClick={() => void signOut()} />
       </HStack>
     </VStack>

@@ -1,4 +1,5 @@
 import threading
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -52,6 +53,19 @@ def test_data_version_is_stable_on_repeat_calls(client):
     assert data_version(ctx) == data_version(ctx)
 
 
+def _at(ctx, day, hour):
+    ctx.clock = lambda: datetime(2026, 11, day, hour, tzinfo=timezone.utc)
+
+
+def test_data_version_turns_over_on_a_new_day_and_not_within_one(client):
+    ctx = client.app.state.context
+    _at(ctx, 27, 12)
+    v1 = data_version(ctx)
+    _at(ctx, 27, 18)
+    assert data_version(ctx) == v1
+    _at(ctx, 28, 12)
+    assert data_version(ctx) != v1
+
 
 def _sync_app(tmp_path):
     """An app whose refresh writes a sync state, then waits until released."""
@@ -95,6 +109,22 @@ def test_a_write_during_a_refresh_still_changes_the_version(tmp_path):
     try:
         assert wrote.wait(5)
         client.app.state.context.write_count += 1  # what the middleware does after a successful write
+        assert client.get("/api/version").json()["version"] != v1
+    finally:
+        release.set()
+        worker.wait()
+
+
+def test_a_new_day_during_a_refresh_changes_the_version(tmp_path):
+    client, worker, wrote, release = _sync_app(tmp_path)
+    ctx = client.app.state.context
+    _at(ctx, 27, 12)
+    v1 = client.get("/api/version").json()["version"]
+    assert worker.start()
+    try:
+        assert wrote.wait(5)
+        assert client.get("/api/version").json()["version"] == v1
+        _at(ctx, 28, 12)
         assert client.get("/api/version").json()["version"] != v1
     finally:
         release.set()

@@ -22,6 +22,7 @@ from delivery_analysis.connectors.jira.selection import (
 from delivery_analysis.connectors.registry import build_connectors
 from delivery_analysis.metrics.catalog import BY_NAME, METRICS
 from delivery_analysis.metrics.defect_releases import defect_releases, load_rules
+from delivery_analysis.metrics.delivery import incident_priorities, incidents_weekly
 from delivery_analysis.metrics.export import person_csv, qa_csv
 from delivery_analysis.metrics.matrix import people_matrix
 from delivery_analysis.metrics.people import (
@@ -527,6 +528,21 @@ def build_router(ctx: AppContext) -> APIRouter:
                 return ticket_costs(conn, scope, _window(ctx, conn, team, window, start, end), person)
             except LookupError as exc:
                 raise _fail(ctx, 404, exc)
+            except ValueError as exc:
+                raise _fail(ctx, 400, exc)
+
+    # weeks and per arrive as text so that a non-integer is a 400 here, not FastAPI's 422.
+    @router.get("/delivery/incidents")
+    def delivery_incidents(weeks: str = "52", per: str = "5") -> Dict[str, Any]:
+        # int() alone also takes "1_0", " 5", "+5" and non-ASCII digits.
+        if not all(re.fullmatch(r"[0-9]+", value) for value in (weeks, per)):
+            raise HTTPException(400, "weeks and per must be whole numbers.")
+        with _db(ctx) as conn:
+            try:
+                return incidents_weekly(
+                    conn, ctx.today(), ctx.settings.report_tz, weeks=int(weeks), per=int(per),
+                    priorities=incident_priorities(ctx.environ),
+                )
             except ValueError as exc:
                 raise _fail(ctx, 400, exc)
 

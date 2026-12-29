@@ -31,6 +31,11 @@ describe("api proxy", () => {
     expect(isCacheable("POST", "/api/teams")).toBe(false);
   });
 
+  it("delivery_reads_are_never_cached", () => {
+    expect(isCacheable("GET", "/api/delivery/incidents")).toBe(false);
+    expect(isCacheable("GET", "/api/metrics/x")).toBe(true);
+  });
+
   it("repeat_reads_hit_the_cache", async () => {
     const a = await handleApi(req("/api/metrics/x?team=t"));
     const b = await handleApi(req("/api/metrics/x?team=t"));

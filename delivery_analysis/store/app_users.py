@@ -17,7 +17,7 @@ MIN_PASSWORD_LENGTH = 12
 
 _log = logging.getLogger(__name__)
 SESSION_DAYS = 7
-ROLES = ("admin", "viewer_all", "viewer_qa")
+ROLES = ("admin", "viewer_all", "viewer_qa", "viewer_delivery")
 DEFAULT_ROLE = "viewer_all"
 _N, _R, _P = 2 ** 14, 8, 1
 # Hashed once so a sign-in for an unknown email costs the same time as one for a known email.

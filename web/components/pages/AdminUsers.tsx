@@ -16,11 +16,12 @@ type User = {
   created_at: string; last_login_at: string | null;
   role?: Role;
 };
-type Role = "admin" | "viewer_all" | "viewer_qa";
+type Role = "admin" | "viewer_all" | "viewer_qa" | "viewer_delivery";
 const ROLE_OPTIONS = [
   { value: "admin", label: "Admin" },
   { value: "viewer_all", label: "Viewer – All" },
   { value: "viewer_qa", label: "Viewer – QA" },
+  { value: "viewer_delivery", label: "Viewer – Delivery" },
 ];
 const roleOf = (u: User): Role => u.role ?? (u.is_admin ? "admin" : "viewer_all");
 type Issued = { email: string; password: string };

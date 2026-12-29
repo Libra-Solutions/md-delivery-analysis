@@ -1,0 +1,6 @@
+{
+  "pages": ["/qa", "/selection", "/account/password", "/denied", "/login", "/delivery"],
+  "api_prefixes": ["/api/qa", "/api/repos", "/api/projects", "/api/auth", "/api/delivery"],
+  "api_exact": ["/api/sources", "/api/refresh", "/api/version", "/api/health"],
+  "api_get_only": ["/api/teams", "/api/settings"]
+}

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const write = vi.fn();
@@ -85,6 +85,13 @@ describe("AdminUsers", () => {
     await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users/dev%40corp.example/role", "PUT", { role: "viewer_qa" }));
   });
 
+  it("role_change_to_viewer_delivery_puts_role", async () => {
+    write.mockResolvedValue({});
+    render(<AdminUsersView />);
+    fireEvent.change(screen.getByLabelText("Role for dev@corp.example"), { target: { value: "viewer_delivery" } });
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users/dev%40corp.example/role", "PUT", { role: "viewer_delivery" }));
+  });
+
   it("add_sends_chosen_role", async () => {
     write.mockResolvedValue({ email: "q@corp.example", password: "Temp-Pass-123" });
     render(<AdminUsersView />);
@@ -92,6 +99,17 @@ describe("AdminUsers", () => {
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: "q@corp.example" } });
     fireEvent.click(screen.getByText("Add user"));
     await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users", "POST", { email: "q@corp.example", role: "viewer_qa" }));
+  });
+
+  it("role picker offers \"Viewer – Delivery\" and sends role viewer_delivery", async () => {
+    write.mockResolvedValue({ email: "d@corp.example", password: "Temp-Pass-123" });
+    render(<AdminUsersView />);
+    const picker = screen.getByLabelText("Role");
+    expect(within(picker).getByRole("option", { name: "Viewer \u2013 Delivery" }).getAttribute("value")).toBe("viewer_delivery");
+    fireEvent.change(picker, { target: { value: "viewer_delivery" } });
+    fireEvent.change(screen.getByLabelText(/Email/), { target: { value: "d@corp.example" } });
+    fireEvent.click(screen.getByText("Add user"));
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users", "POST", { email: "d@corp.example", role: "viewer_delivery" }));
   });
 
   it("html_email_renders_as_text_and_is_encoded", async () => {

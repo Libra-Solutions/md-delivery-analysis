@@ -22,7 +22,9 @@ export function isCacheable(method: string, pathname: string): boolean {
     !LIVE.has(pathname) &&
     !pathname.startsWith("/api/refresh") &&
     !pathname.startsWith("/api/auth/") &&
-    !pathname.startsWith("/api/admin/")
+    !pathname.startsWith("/api/admin/") &&
+    // Weeks depend on today's date, which the cache key (data version) does not hold.
+    !pathname.startsWith("/api/delivery/")
   );
 }
 
