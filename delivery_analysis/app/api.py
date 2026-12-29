@@ -534,6 +534,9 @@ def build_router(ctx: AppContext) -> APIRouter:
     # weeks and per arrive as text so that a non-integer is a 400 here, not FastAPI's 422.
     @router.get("/delivery/incidents")
     def delivery_incidents(weeks: str = "52", per: str = "5") -> Dict[str, Any]:
+        # int() alone also takes "1_0", " 5", "+5" and non-ASCII digits.
+        if not all(re.fullmatch(r"[0-9]+", value) for value in (weeks, per)):
+            raise HTTPException(400, "weeks and per must be whole numbers.")
         with _db(ctx) as conn:
             try:
                 return incidents_weekly(

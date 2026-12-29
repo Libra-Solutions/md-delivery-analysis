@@ -85,6 +85,13 @@ describe("AdminUsers", () => {
     await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users/dev%40corp.example/role", "PUT", { role: "viewer_qa" }));
   });
 
+  it("role_change_to_viewer_delivery_puts_role", async () => {
+    write.mockResolvedValue({});
+    render(<AdminUsersView />);
+    fireEvent.change(screen.getByLabelText("Role for dev@corp.example"), { target: { value: "viewer_delivery" } });
+    await waitFor(() => expect(write).toHaveBeenCalledWith("/api/admin/users/dev%40corp.example/role", "PUT", { role: "viewer_delivery" }));
+  });
+
   it("add_sends_chosen_role", async () => {
     write.mockResolvedValue({ email: "q@corp.example", password: "Temp-Pass-123" });
     render(<AdminUsersView />);

@@ -61,7 +61,7 @@ def test_per_out_of_range_400(tmp_path, query):
     assert client.get(f"/api/delivery/incidents?{query}").status_code == 400
 
 
-@pytest.mark.parametrize("query", ["weeks=abc", "per=1.5", "weeks="])
+@pytest.mark.parametrize("query", ["weeks=abc", "per=1.5", "weeks=", "weeks=1_0", "per=%205", "per=%2B5", "per=%D9%A5"])
 def test_non_integer_400(tmp_path, query):
     client, _ = make(tmp_path)
     response = client.get(f"/api/delivery/incidents?{query}")

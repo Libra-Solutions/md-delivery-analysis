@@ -1,4 +1,4 @@
-"""Delivery page: serious incidents per 5 merged PRs, 4-week rolling, by local week."""
+"""Delivery page: serious incidents per N merged PRs (default 5), 4-week rolling, by local week."""
 from __future__ import annotations
 
 import sqlite3
