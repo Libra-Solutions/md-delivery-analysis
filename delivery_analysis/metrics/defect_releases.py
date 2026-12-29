@@ -19,6 +19,8 @@ ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
 TRACKER_RE = re.compile(r"^\s*(\d+\.\d+)\s+regression(?:\s+round\s+\d+|\s+lite)?\s*$", re.I)
 NAME_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?$")
 EXCLUDED_PROJECTS = ("QATL",)
+NAMED_ORIGINS = ("MoveDocs", "C3", "CMS Integration")
+ORIGIN_GROUPS = list(NAMED_ORIGINS) + ["Other", "Not set"]
 RED, AMBER = 0.45, 0.25
 
 
@@ -106,13 +108,17 @@ def _versions(items: Dict[str, Dict[str, Any]], conn: sqlite3.Connection) -> Dic
 
 
 def _releases(versions: Dict[str, Dict[str, Any]], rules: Dict[str, Any], today: date) -> List[Dict[str, Any]]:
+    """Every release, oldest first. A release's window runs to the next release's date. Its `major` is the family it
+    is shown under: the latest X.Y.0 released on or before it (its own X.Y.0 when none is), as the kit groups them."""
     start = date.fromisoformat(rules["year_start"])
     skip = set(rules.get("release_overrides", {}).get("skip", []))
     seen: Dict[str, date] = {}
     for v in versions.values():
         name = normalize_name(v.get("name"))
         raw = str(v.get("name") or "").strip()
-        if not name or name in skip or raw in skip or not v.get("released") or not v.get("releaseDate"):
+        raw_base = re.sub(r"\s*\(.*\)\s*$", "", raw).strip()
+        if not name or name in skip or raw in skip or raw_base in skip or not v.get("released") \
+                or v.get("archived") or not v.get("releaseDate"):
             continue
         try:
             when = date.fromisoformat(str(v["releaseDate"])[:10])
@@ -122,12 +128,34 @@ def _releases(versions: Dict[str, Dict[str, Any]], rules: Dict[str, Any], today:
             seen[name] = when
     ordered = sorted(seen.items(), key=lambda kv: (kv[1], tuple(int(p) for p in kv[0].split("."))))
     out = []
+    family: Optional[str] = None
     for i, (name, when) in enumerate(ordered):
+        if name.endswith(".0"):
+            family = name
         nxt = ordered[i + 1][1] if i + 1 < len(ordered) else None
-        major = ".".join(name.split(".")[:2]) + ".0"
-        out.append({"name": name, "major": major, "date": when, "window_start": when, "window_end": nxt,
-                    "current": nxt is None and i == len(ordered) - 1})
+        out.append({"name": name, "major": family or ".".join(name.split(".")[:2]) + ".0", "date": when,
+                    "window_start": when, "window_end": nxt, "current": nxt is None})
     return out
+
+
+def _origin_group(origin: Optional[str]) -> str:
+    if origin is None:
+        return "Not set"
+    return origin if origin in NAMED_ORIGINS else "Other"
+
+
+def _tally(rows: List[Dict[str, Any]], field: str, order: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """[{name, count, keys}] for each value of `field`, biggest first (or in `order`, empty ones left out)."""
+    groups: Dict[str, List[str]] = defaultdict(list)
+    for d in rows:
+        groups[d[field] or "Unknown"].append(d["key"])
+    names = [n for n in order if n in groups] if order else \
+        sorted(groups, key=lambda n: (-len(groups[n]), n))
+    return [{"name": n, "count": len(groups[n]), "keys": groups[n]} for n in names]
+
+
+def _origin_counts(rows: List[Dict[str, Any]]) -> Dict[str, int]:
+    return {o: sum(1 for d in rows if d["origin_group"] == o) for o in ORIGIN_GROUPS}
 
 
 def _local_date(iso: str, tz: tzinfo) -> Optional[date]:
@@ -156,39 +184,62 @@ def _trackers(items: Dict[str, Dict[str, Any]], rules: Dict[str, Any]) -> Dict[s
 def _caught(
     conn: sqlite3.Connection, items: Dict[str, Dict[str, Any]], trackers: Dict[str, Dict[str, Any]]
 ) -> Dict[str, List[Dict[str, Any]]]:
+    """Per major: tickets linked to its trackers (any link type) plus the trackers' own sub-tasks, as the kit counts
+    them. QATL-*, DISREGARD and the major's own trackers are left out; duplicates go within a major only."""
     links = conn.execute(
         "SELECT from_id, to_id, kind FROM link WHERE from_kind = 'work_item' AND to_kind = 'work_item'"
     ).fetchall()
-    children: Dict[str, List[str]] = defaultdict(list)
+    pairs: List[Tuple[str, str, str]] = []
     for frm, to, kind in links:
         if kind == "parent":
-            children[to].append(frm)
-
-    def eligible(sid: str) -> bool:
-        item = items.get(sid)
-        return bool(item) and sid not in trackers and item["project"] not in EXCLUDED_PROJECTS \
-            and item["status"] != "DISREGARD"
-
-    out: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
-    for frm, to, kind in links:
-        if kind == "parent":
+            if to in trackers:
+                pairs.append((to, frm, "sub-task"))
             continue
         for tracker, other in ((frm, to), (to, frm)):
-            if tracker not in trackers or not eligible(other):
-                continue
-            t = trackers[tracker]
-            for sid in [other] + children.get(other, []):
-                if eligible(sid) and items[sid]["key"] not in out[t["major"]]:
-                    item = items[sid]
-                    out[t["major"]][item["key"]] = {
-                        "key": item["key"], "summary": item["summary"], "status": item["status"],
-                        "major": t["major"], "via": t["key"], "link_type": kind}
+            if tracker in trackers:
+                pairs.append((tracker, other, kind))
+
+    out: Dict[str, Dict[str, Dict[str, Any]]] = defaultdict(dict)
+    for tracker, sid, kind in pairs:
+        t = trackers[tracker]
+        item = items.get(sid)
+        if not item or item["project"] in EXCLUDED_PROJECTS or item["status"] == "DISREGARD":
+            continue
+        if sid in trackers and trackers[sid]["major"] == t["major"]:
+            continue
+        if item["key"] not in out[t["major"]]:
+            out[t["major"]][item["key"]] = {
+                "key": item["key"], "summary": item["summary"], "status": item["status"],
+                "major": t["major"], "via": t["key"], "link_type": kind}
     return {m: list(rows.values()) for m, rows in out.items()}
 
 
 def _key_order(key: str) -> Tuple[str, int]:
     prefix, _, number = key.rpartition("-")
     return (prefix, int(number)) if number.isdigit() else (key, 0)
+
+
+def _window_rows(windows: List[Dict[str, Any]], defects: List[Dict[str, Any]], field: str) -> None:
+    """Put each defect in the window its created date falls in (sets d[field]); fills the windows' lists."""
+    for d in defects:
+        created = date.fromisoformat(d["created"])
+        home = None
+        for w in windows:
+            if w["window_start"] <= created and (w["window_end"] is None or created < w["window_end"]):
+                home = w
+        d[field] = home["name"] if home else None
+        if home:
+            home["rows"].append(d)
+
+
+def _summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    sp = sum(d["sp"] or 0 for d in rows)
+    return {"defects": len(rows), "defect_keys": [d["key"] for d in rows], "sp": round(sp, 2),
+            "by_origin": _origin_counts(rows)}
+
+
+def _share(n: int, total: int) -> Optional[float]:
+    return n / total if total else None
 
 
 def defect_releases(conn: sqlite3.Connection, today: date, tz: tzinfo, rules: Dict[str, Any]) -> Dict[str, Any]:
@@ -200,61 +251,109 @@ def defect_releases(conn: sqlite3.Connection, today: date, tz: tzinfo, rules: Di
     points = _props(conn, fields.get("story_points", "story_points_10004"))
     start = date.fromisoformat(rules["year_start"])
 
-    rel_rows = [dict(r, defects=0, defect_keys=[], sp=0.0) for r in releases]
     defects: List[Dict[str, Any]] = []
-    before: List[str] = []
     for item in sorted(items.values(), key=lambda i: _key_order(i["key"])):
-        if item["project"] != PROJECT or item["type"] != "Defect" or item["status"] == "DISREGARD":
+        if item["project"] != PROJECT or item["type"] != "Defect" or item["status"].upper() == "DISREGARD":
             continue
         created = _local_date(item["created_at"], tz)
         if created is None or created < start:
             continue
-        home = None
-        for r in rel_rows:
-            if r["window_start"] <= created and (r["window_end"] is None or created < r["window_end"]):
-                home = r
-        sp = _number(points.get(item["id"]))
-        if home is None:
-            before.append(item["key"])
-        else:
-            home["defects"] += 1
-            home["defect_keys"].append(item["key"])
-            home["sp"] += sp or 0
+        raw_origin = _scalar(origin.get(item["id"]))
         defects.append({
             "key": item["key"], "summary": item["summary"], "status": item["status"], "created": created.isoformat(),
-            "origin": _scalar(origin.get(item["id"])) or "Unknown", "warranty": _scalar(warranty.get(item["id"])),
-            "sp": sp, "release": home["name"] if home else None, "major": home["major"] if home else None})
-    by_key = {d["key"]: d for d in defects}
+            "origin": raw_origin or "Not set", "origin_group": _origin_group(raw_origin),
+            "warranty": _scalar(warranty.get(item["id"])), "sp": _number(points.get(item["id"]))})
+
+    # Every-release windows (tab 1): a release runs to the next release of any kind.
+    rel_windows = [dict(r, rows=[]) for r in releases]
+    _window_rows(rel_windows, defects, "release")
+    family_of = {r["name"]: r["major"] for r in releases}
+    for d in defects:
+        d["major"] = family_of.get(d["release"]) if d["release"] else None
+    placed = [d for d in defects if d["release"]]
+    before = [d["key"] for d in defects if not d["release"]]
+
+    # Major windows (escape rate and the major view): an X.Y.0 runs to the next X.Y.0, patches included.
+    major_windows = [dict(r, rows=[]) for r in releases if r["name"].endswith(".0")]
+    for i, w in enumerate(major_windows):
+        w["window_end"] = major_windows[i + 1]["window_start"] if i + 1 < len(major_windows) else None
+        w["current"] = i + 1 == len(major_windows)
+    _window_rows(major_windows, [dict(d) for d in defects], "escape_major")
 
     trackers = _trackers(items, rules)
     caught = _caught(conn, items, trackers)
     majors: List[Dict[str, Any]] = []
-    for name in dict.fromkeys(r["major"] for r in rel_rows):
-        group = [r for r in rel_rows if r["major"] == name]
-        keys = [k for r in group for k in r["defect_keys"]]
-        current = any(r["current"] for r in group)
+    for w in major_windows:
+        name, rows = w["name"], w["rows"]
+        keys = [d["key"] for d in rows]
         c = caught.get(name, [])
-        yes = [k for k in keys if (by_key[k]["warranty"] or "").lower() == "yes"]
-        pend = [k for k in keys if not by_key[k]["warranty"]]
+        yes = [d["key"] for d in rows if (d["warranty"] or "").lower() == "yes"]
+        pend = [d["key"] for d in rows if not d["warranty"]]
         rate = _rate(len(c), len(keys))
-        majors.append({
-            "major": name, "window_start": group[0]["window_start"].isoformat(),
-            "window_end": None if current else group[-1]["window_end"].isoformat(), "current": current,
-            "trackers": sorted({t["key"] for t in trackers.values() if t["major"] == name}, key=_key_order),
-            "caught": len(c), "caught_keys": [r["key"] for r in c], "escaped": len(keys), "escaped_keys": keys,
-            "warranty_yes": len(yes), "warranty_yes_keys": yes, "pending": len(pend), "pending_keys": pend,
-            "rate": rate, "band": band(rate)})
+        majors.append(dict(
+            _summary(rows), major=name, window_start=w["window_start"].isoformat(),
+            window_end=w["window_end"].isoformat() if w["window_end"] else None, current=w["current"],
+            trackers=sorted({t["key"] for t in trackers.values() if t["major"] == name}, key=_key_order),
+            caught=len(c), caught_keys=[r["key"] for r in c], escaped=len(keys), escaped_keys=keys,
+            warranty_yes=len(yes), warranty_yes_keys=yes, pending=len(pend), pending_keys=pend,
+            rate=rate, band=band(rate)))
+
     done = [m for m in majors if not m["current"]]
     tc, te = sum(m["caught"] for m in done), sum(m["escaped"] for m in done)
     rate = _rate(tc, te)
+    totals = {
+        "caught": tc, "escaped": te, "rate": rate, "band": band(rate), "majors_tracked": len(done),
+        "caught_keys": [k for m in done for k in m["caught_keys"]],
+        "caught_majors": [m["major"] for m in done for _ in m["caught_keys"]],
+        "escaped_keys": [k for m in done for k in m["escaped_keys"]],
+        "warranty_yes": sum(m["warranty_yes"] for m in done),
+        "warranty_yes_keys": [k for m in done for k in m["warranty_yes_keys"]],
+        "pending": sum(m["pending"] for m in done), "pending_keys": [k for m in done for k in m["pending_keys"]],
+    }
+
+    families: List[Dict[str, Any]] = []
+    for w in rel_windows:
+        if not families or families[-1]["major"] != w["major"]:
+            families.append({"major": w["major"], "releases": [], "rows": [], "current": False})
+        families[-1]["releases"].append(w["name"])
+        families[-1]["rows"].extend(w["rows"])
+        families[-1]["current"] = families[-1]["current"] or w["current"]
+
+    def pick_top(rows: List[Dict[str, Any]], key: str) -> Optional[Dict[str, Any]]:
+        best = None
+        for r in rows:
+            if r["defects"] and (best is None or r["defects"] > best["defects"]):
+                best = r
+        return {"name": best[key], "defects": best["defects"], "defect_keys": best["defect_keys"],
+                "current": best["current"]} if best else None
+
+    out_releases = [dict(_summary(w["rows"]), name=w["name"], major=w["major"], date=w["date"].isoformat(),
+                         window_start=w["window_start"].isoformat(),
+                         window_end=w["window_end"].isoformat() if w["window_end"] else None, current=w["current"])
+                    for w in rel_windows]
+    total_sp = sum(d["sp"] or 0 for d in placed)
+    origin_tally = _tally(placed, "origin_group", ORIGIN_GROUPS)
+    moved = next((o for o in origin_tally if o["name"] == "MoveDocs"), {"count": 0, "keys": []})
+    c3 = next((o for o in origin_tally if o["name"] == "C3"), {"count": 0, "keys": []})
+    kpis = {
+        "total": len(placed), "total_keys": [d["key"] for d in placed], "sp": round(total_sp, 2),
+        "sp_per_defect": round(total_sp / len(placed), 1) if placed else None,
+        "movedocs": moved["count"], "movedocs_keys": moved["keys"], "movedocs_share": _share(moved["count"], len(placed)),
+        "c3": c3["count"], "c3_keys": c3["keys"], "c3_share": _share(c3["count"], len(placed)),
+        "top_release": pick_top(out_releases, "name"), "top_major": pick_top(majors, "major"),
+    }
     as_of = max((i["fetched_at"] for i in items.values() if i["project"] == PROJECT and i["fetched_at"]), default=None)
     return {
         "project": PROJECT, "today": today.isoformat(), "as_of": as_of,
         "browse_url": rules["jira_site"].rstrip("/") + "/browse/",
-        "releases": [dict(r, date=r["date"].isoformat(), window_start=r["window_start"].isoformat(),
-                          window_end=r["window_end"].isoformat() if r["window_end"] else None,
-                          sp=round(r["sp"], 2)) for r in rel_rows],
-        "majors": majors, "totals": {"caught": tc, "escaped": te, "rate": rate, "band": band(rate)},
+        "origin_groups": ORIGIN_GROUPS,
+        "releases": out_releases,
+        "families": [dict(_summary(f["rows"]), major=f["major"], releases=f["releases"], current=f["current"])
+                     for f in families],
+        "majors": majors, "totals": totals, "kpis": kpis,
+        "by_origin": origin_tally,
+        "other_origins": sorted({d["origin"] for d in placed if d["origin_group"] == "Other"}),
+        "by_status": _tally(placed, "status"),
         "defects": defects, "caught": [row for m in majors for row in caught.get(m["major"], [])],
         "before_first_window": before,
     }

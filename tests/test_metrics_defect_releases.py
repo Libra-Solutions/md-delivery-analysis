@@ -95,16 +95,22 @@ def test_caught_dedupe_exclusions_subtasks_and_fold(tmp_path):
     conn.execute("UPDATE work_item SET status = 'DISREGARD' WHERE source_id = ?", (dis,))
     link(conn, t30, a, "Block")
     link(conn, a, t30, "Relates")  # duplicate of the same ticket
-    link(conn, sub, a, "parent")
+    link(conn, sub, t30, "parent")  # the tracker's own sub-task is caught
+    child = ticket(conn, 17, "Sub-task", "2026-02-03T00:00:00Z")
+    link(conn, child, a, "parent")  # a linked ticket's sub-task is not (the kit counts trackers' sub-tasks only)
     link(conn, t30, qatl, "Block")
     link(conn, t30, dis, "Block")
-    link(conn, t30, t32, "Relates")  # tracker to tracker is no catch
+    link(conn, t30, t32, "Relates")  # another release's tracker counts (the kit drops only this release's own)
+    t30b = ticket(conn, 18, "Story", "2026-02-04T00:00:00Z", summary="3.30 regression lite")
+    link(conn, t30, t30b, "Relates")  # between this release's own trackers: no catch
     b = ticket(conn, 16, "Bug", "2026-04-03T00:00:00Z")
     link(conn, t32, b, "Block")
     majors = {m["major"]: m for m in run(conn)["majors"]}
-    assert sorted(majors["3.30.0"]["caught_keys"]) == ["MD-12", "MD-13"]
-    assert majors["3.30.0"]["trackers"] == ["MD-10"]
-    assert majors["3.33.0"]["caught_keys"] == ["MD-16"]
+    assert sorted(majors["3.30.0"]["caught_keys"]) == ["MD-11", "MD-12", "MD-13"]
+    sub_row = next(r for r in run(conn)["caught"] if r["key"] == "MD-13")
+    assert (sub_row["via"], sub_row["link_type"]) == ("MD-10", "sub-task")
+    assert majors["3.30.0"]["trackers"] == ["MD-10", "MD-18"]
+    assert sorted(majors["3.33.0"]["caught_keys"]) == ["MD-10", "MD-16"]  # the link counts from both sides
 
 
 def test_escape_rate_totals_and_warranty(tmp_path):
@@ -122,7 +128,11 @@ def test_escape_rate_totals_and_warranty(tmp_path):
     assert m["rate"] == 0.5 and m["band"] == "red" and m["window_end"] == "2026-03-01"
     cur = out["majors"][-1]
     assert cur["current"] and cur["window_end"] is None
-    assert out["totals"] == {"caught": 3, "escaped": 3, "rate": 0.5, "band": "red"}
+    t = out["totals"]
+    assert (t["caught"], t["escaped"], t["rate"], t["band"]) == (3, 3, 0.5, "red")
+    assert (t["warranty_yes"], t["warranty_yes_keys"], t["pending"], t["pending_keys"]) == (1, ["MD-20"], 1, ["MD-22"])
+    assert t["escaped_keys"] == ["MD-20", "MD-21", "MD-22"] and t["caught_majors"] == ["3.30.0"] * 3
+    assert t["majors_tracked"] == len([m for m in out["majors"] if not m["current"]])
 
 
 def test_newest_fetched_version_copy_wins(tmp_path):
@@ -131,3 +141,77 @@ def test_newest_fetched_version_copy_wins(tmp_path):
     prop(conn, "work_item", other, "fix_versions", json.dumps([ver(1, "3.30.0", "2026-02-05")]))
     conn.execute("UPDATE work_item SET fetched_at = '2099-01-01T00:00:00Z' WHERE source_id = ?", (other,))
     assert run(conn)["releases"][0]["date"] == "2026-02-05"
+
+
+def test_pinned_tracker_counts_without_matching_summary(tmp_path):
+    conn = conn_with(tmp_path, VERSIONS)
+    pinned = ticket(conn, 30, "Task", "2026-02-02T00:00:00Z", summary="Release checklist")
+    link(conn, pinned, ticket(conn, 31, "Bug", "2026-02-03T00:00:00Z"), "Block")
+    rules = dict(RULES, regression_tickets={"3.30": ["MD-30"]})
+    m = defect_releases(conn, TODAY, TZ, rules)["majors"][0]
+    assert m["trackers"] == ["MD-30"] and m["caught_keys"] == ["MD-31"]
+
+
+def test_rules_file_pins_kit_trackers():
+    pins = load_rules()["regression_tickets"]
+    assert pins["3.30"] == ["MD-6938", "MD-7148"] and pins["3.39"] == ["MD-9260"]
+    assert all(pins[f"3.{n}"] for n in range(30, 40) if n != 32)
+
+
+def test_older_major_patch_after_newer_major_keeps_major_windows(tmp_path):
+    versions = [ver(1, "3.30.0", "2026-02-01"), ver(2, "3.31.0", "2026-03-01"), ver(3, "3.30.1", "2026-03-15")]
+    conn = conn_with(tmp_path, versions)
+    defect(conn, 1, "2026-02-10T12:00:00Z")
+    defect(conn, 2, "2026-04-10T12:00:00Z")  # after the late 3.30.1 patch: still 3.31.0's window
+    out = run(conn)
+    majors = {m["major"]: m for m in out["majors"]}
+    assert majors["3.30.0"]["escaped_keys"] == ["MD-1"] and majors["3.30.0"]["window_end"] == "2026-03-01"
+    assert majors["3.31.0"]["escaped_keys"] == ["MD-2"] and majors["3.31.0"]["current"]
+    assert not majors["3.30.0"]["current"] and out["totals"]["escaped"] == 1
+    by = {r["name"]: r for r in out["releases"]}
+    assert by["3.30.1"]["major"] == "3.31.0" and by["3.30.1"]["current"]  # shown under the family it follows
+    assert [f["major"] for f in out["families"]] == ["3.30.0", "3.31.0"]
+
+
+def test_ticket_caught_in_two_majors_keeps_each_tracker(tmp_path):
+    conn = conn_with(tmp_path, VERSIONS)
+    t30 = ticket(conn, 10, "Story", "2026-02-02T00:00:00Z", summary="3.30 regression")
+    t31 = ticket(conn, 11, "Story", "2026-03-02T00:00:00Z", summary="3.31 regression")
+    bug = ticket(conn, 12, "Bug", "2026-02-03T00:00:00Z")
+    link(conn, t30, bug, "Block")
+    link(conn, t31, bug, "Relates")
+    rows = [(r["major"], r["via"], r["link_type"]) for r in run(conn)["caught"] if r["key"] == "MD-12"]
+    assert sorted(rows) == [("3.30.0", "MD-10", "Block"), ("3.31.0", "MD-11", "Relates")]
+
+
+def test_skip_matches_raw_name_with_note(tmp_path):
+    conn = conn_with(tmp_path, [ver(1, "3.30.0", "2026-02-01"), ver(2, "3.30.01 (dup)", "2026-02-05")])
+    rules = dict(RULES, release_overrides={"skip": ["3.30.01"], "fold_trackers": {}})
+    assert [r["name"] for r in defect_releases(conn, TODAY, TZ, rules)["releases"]] == ["3.30.0"]
+
+
+def test_tracker_summary_needs_md_story(tmp_path):
+    conn = conn_with(tmp_path, VERSIONS)
+    for n, type_, project in ((10, "Bug", "MD"), (11, "Story", "QATL")):
+        t = ticket(conn, n, type_, "2026-02-02T00:00:00Z", summary="3.30 regression", project=project)
+        link(conn, t, ticket(conn, n + 20, "Bug", "2026-02-03T00:00:00Z"), "Block")
+    assert run(conn)["majors"][0]["caught"] == 0
+
+
+def test_kpis_origin_groups_and_status_from_server(tmp_path):
+    conn = conn_with(tmp_path, VERSIONS)
+    defect(conn, 1, "2026-01-15T00:00:00Z", origin="MoveDocs")  # before the first window: not in the KPIs
+    defect(conn, 2, "2026-02-10T12:00:00Z", origin="MoveDocs", sp=2)
+    defect(conn, 3, "2026-02-11T12:00:00Z", origin="C3", sp=1, status="Open")
+    defect(conn, 4, "2026-03-10T12:00:00Z", origin="Vendor X")
+    defect(conn, 5, "2026-03-11T12:00:00Z")
+    out = run(conn)
+    k = out["kpis"]
+    assert (k["total"], k["sp"], k["movedocs"], k["c3"]) == (4, 3, 1, 1)
+    assert k["total_keys"] == ["MD-2", "MD-3", "MD-4", "MD-5"] and k["movedocs_share"] == 0.25
+    assert k["top_release"]["defects"] == 2
+    assert [(o["name"], o["count"]) for o in out["by_origin"]] == [("MoveDocs", 1), ("C3", 1), ("Other", 1), ("Not set", 1)]
+    assert out["other_origins"] == ["Vendor X"]
+    assert out["by_status"][0] == {"name": "Done", "count": 3, "keys": ["MD-2", "MD-4", "MD-5"]}
+    by = {r["name"]: r for r in out["releases"]}
+    assert by["3.30.0"]["by_origin"]["MoveDocs"] == 1 and by["3.31.0"]["by_origin"]["Other"] == 1
