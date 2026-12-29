@@ -42,8 +42,19 @@ const data = {
     total: 4, total_keys: ["MD-1", "MD-2", "MD-3", "MD-4"], sp: 7, sp_per_defect: 1.8,
     movedocs: 3, movedocs_keys: ["MD-1", "MD-2", "MD-4"], movedocs_share: 0.75,
     c3: 1, c3_keys: ["MD-3"], c3_share: 0.25,
-    top_release: { name: "3.30.0", defects: 3, defect_keys: ["MD-1", "MD-2", "MD-3"], current: false },
-    top_major: { name: "3.30.0", defects: 4, defect_keys: ["MD-1", "MD-2", "MD-3", "MD-4"], current: false },
+    top: { name: "3.30.0", defects: 3, defect_keys: ["MD-1", "MD-2", "MD-3"], current: false },
+  },
+  major_view: {
+    kpis: {
+      total: 4, total_keys: ["MD-1", "MD-2", "MD-3", "MD-4"], sp: 7, sp_per_defect: 1.8,
+      movedocs: 3, movedocs_keys: ["MD-1", "MD-2", "MD-4"], movedocs_share: 0.75,
+      c3: 1, c3_keys: ["MD-3"], c3_share: 0.25,
+      top: { name: "3.30.0", defects: 4, defect_keys: ["MD-1", "MD-2", "MD-3", "MD-4"], current: false },
+    },
+    by_origin: [{ name: "MoveDocs", count: 3, keys: ["MD-1", "MD-2", "MD-4"] }, { name: "C3", count: 1, keys: ["MD-3"] }],
+    other_origins: [],
+    by_status: [{ name: "Done", count: 3, keys: ["MD-1", "MD-3", "MD-4"] }, { name: "Open", count: 1, keys: ["MD-2"] }],
+    before_first_window: ["MD-9"],
   },
   by_origin: [
     { name: "MoveDocs", count: 3, keys: ["MD-1", "MD-2", "MD-4"] },
@@ -157,5 +168,34 @@ describe("DefectsByRelease", () => {
   it("names the Jira origins folded into Other", () => {
     render(<DefectsByRelease data={{ ...data, other_origins: ["Vendor X"] }} onDrill={vi.fn()} />);
     expect(screen.getByText("Other groups these Jira origins: Vendor X.")).toBeTruthy();
+  });
+
+  it("major mode switches KPIs, tallies and the earlier-defects note to the major view", () => {
+    const major = {
+      ...data.major_view,
+      kpis: { ...data.major_view.kpis, total: 2, total_keys: ["MD-1", "MD-2"] },
+      by_status: [{ name: "Blocked", count: 2, keys: ["MD-1", "MD-2"] }],
+      before_first_window: ["MD-8", "MD-9"],
+    };
+    const onDrill = vi.fn();
+    render(<DefectsByRelease data={{ ...data, major_view: major }} onDrill={onDrill} />);
+    expect(screen.queryByText("Blocked")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Major release" }));
+    expect(screen.getByText("Blocked")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("link", { name: "2" })[0]);
+    expect(onDrill).toHaveBeenLastCalledWith({ title: "All defects in release windows", kind: "defects", keys: ["MD-1", "MD-2"] });
+    expect(screen.getByText(/before the first major release window/)).toBeTruthy();
+  });
+
+  it("a family that appears after a refetch starts open", () => {
+    const { rerender } = render(<DefectsByRelease data={data} onDrill={vi.fn()} />);
+    const more = {
+      ...data,
+      families: [...data.families, { major: "3.32.0", defects: 0, defect_keys: [], sp: 0, by_origin: {}, current: false, releases: [] }],
+    } as ReleasesData;
+    rerender(<DefectsByRelease data={more} onDrill={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /3\.32\.0 · 0 defects/ }).getAttribute("aria-expanded")).toBe("true");
+    const expand = screen.getByRole("button", { name: "Expand all" });
+    expect((expand as HTMLButtonElement).disabled || expand.getAttribute("aria-disabled") === "true").toBe(true);
   });
 });

@@ -203,7 +203,7 @@ def _caught(
     for tracker, sid, kind in pairs:
         t = trackers[tracker]
         item = items.get(sid)
-        if not item or item["project"] in EXCLUDED_PROJECTS or item["status"] == "DISREGARD":
+        if not item or item["project"] in EXCLUDED_PROJECTS or item["status"].upper() == "DISREGARD":
             continue
         if sid in trackers and trackers[sid]["major"] == t["major"]:
             continue
@@ -240,6 +240,28 @@ def _summary(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def _share(n: int, total: int) -> Optional[float]:
     return n / total if total else None
+
+
+def _view(placed: List[Dict[str, Any]], before: List[str], top: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """KPIs, origin and status tallies over the defects one grouping places (every release, or majors only)."""
+    total_sp = sum(d["sp"] or 0 for d in placed)
+    origin_tally = _tally(placed, "origin_group", ORIGIN_GROUPS)
+    moved = next((o for o in origin_tally if o["name"] == "MoveDocs"), {"count": 0, "keys": []})
+    c3 = next((o for o in origin_tally if o["name"] == "C3"), {"count": 0, "keys": []})
+    return {
+        "kpis": {
+            "total": len(placed), "total_keys": [d["key"] for d in placed], "sp": round(total_sp, 2),
+            "sp_per_defect": round(total_sp / len(placed), 1) if placed else None,
+            "movedocs": moved["count"], "movedocs_keys": moved["keys"],
+            "movedocs_share": _share(moved["count"], len(placed)),
+            "c3": c3["count"], "c3_keys": c3["keys"], "c3_share": _share(c3["count"], len(placed)),
+            "top": top,
+        },
+        "by_origin": origin_tally,
+        "other_origins": sorted({d["origin"] for d in placed if d["origin_group"] == "Other"}),
+        "by_status": _tally(placed, "status"),
+        "before_first_window": before,
+    }
 
 
 def defect_releases(conn: sqlite3.Connection, today: date, tz: tzinfo, rules: Dict[str, Any]) -> Dict[str, Any]:
@@ -331,29 +353,21 @@ def defect_releases(conn: sqlite3.Connection, today: date, tz: tzinfo, rules: Di
                          window_start=w["window_start"].isoformat(),
                          window_end=w["window_end"].isoformat() if w["window_end"] else None, current=w["current"])
                     for w in rel_windows]
-    total_sp = sum(d["sp"] or 0 for d in placed)
-    origin_tally = _tally(placed, "origin_group", ORIGIN_GROUPS)
-    moved = next((o for o in origin_tally if o["name"] == "MoveDocs"), {"count": 0, "keys": []})
-    c3 = next((o for o in origin_tally if o["name"] == "C3"), {"count": 0, "keys": []})
-    kpis = {
-        "total": len(placed), "total_keys": [d["key"] for d in placed], "sp": round(total_sp, 2),
-        "sp_per_defect": round(total_sp / len(placed), 1) if placed else None,
-        "movedocs": moved["count"], "movedocs_keys": moved["keys"], "movedocs_share": _share(moved["count"], len(placed)),
-        "c3": c3["count"], "c3_keys": c3["keys"], "c3_share": _share(c3["count"], len(placed)),
-        "top_release": pick_top(out_releases, "name"), "top_major": pick_top(majors, "major"),
-    }
+    major_placed = sorted((d for w in major_windows for d in w["rows"]), key=lambda d: _key_order(d["key"]))
+    placed_keys = {d["key"] for d in major_placed}
+    every_view = _view(placed, before, pick_top(out_releases, "name"))
+    major_view = _view(major_placed, [d["key"] for d in defects if d["key"] not in placed_keys],
+                       pick_top(majors, "major"))
     as_of = max((i["fetched_at"] for i in items.values() if i["project"] == PROJECT and i["fetched_at"]), default=None)
     return {
-        "project": PROJECT, "today": today.isoformat(), "as_of": as_of,
+        "project": PROJECT, "year_start": start.isoformat(), "today": today.isoformat(), "as_of": as_of,
         "browse_url": rules["jira_site"].rstrip("/") + "/browse/",
         "origin_groups": ORIGIN_GROUPS,
         "releases": out_releases,
         "families": [dict(_summary(f["rows"]), major=f["major"], releases=f["releases"], current=f["current"])
                      for f in families],
-        "majors": majors, "totals": totals, "kpis": kpis,
-        "by_origin": origin_tally,
-        "other_origins": sorted({d["origin"] for d in placed if d["origin_group"] == "Other"}),
-        "by_status": _tally(placed, "status"),
+        "majors": majors, "totals": totals,
+        **every_view,
+        "major_view": major_view,
         "defects": defects, "caught": [row for m in majors for row in caught.get(m["major"], [])],
-        "before_first_window": before,
     }

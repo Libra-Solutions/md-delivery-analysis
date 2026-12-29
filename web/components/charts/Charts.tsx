@@ -1,4 +1,5 @@
 "use client";
+import { VStack } from "@astryxdesign/core/VStack";
 import {
   Bar, BarChart as RBarChart, CartesianGrid, Legend, Line, LineChart as RLineChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -70,7 +71,7 @@ export function StackedBarChart(
   });
   const format = (v: unknown) => fmt(typeof v === "number" ? v : null, unit);
   return (
-    <div role="img" aria-label={series.map((s) => s.label).join(", ")}>
+    <VStack role="img" aria-label={series.map((s) => s.label).join(", ")}>
       <ResponsiveContainer width="100%" height={260}>
         <RBarChart data={data}>
           <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -84,6 +85,6 @@ export function StackedBarChart(
           ))}
         </RBarChart>
       </ResponsiveContainer>
-    </div>
+    </VStack>
   );
 }

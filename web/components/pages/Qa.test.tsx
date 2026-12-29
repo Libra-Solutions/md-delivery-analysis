@@ -12,7 +12,7 @@ const data = {
   releases: [{ release: "1.02", in_progress: false, bugs: 3, bug_keys: ["B-1"], regression_stories: ["R-1", "R-2"] }],
 };
 
-const rel = { defects: [], caught: [] };
+const rel = { project: "MD", year_start: "2026-01-01", today: "2026-12-17", defects: [], caught: [] };
 let view = "";
 const setParam = vi.fn();
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(view ? `view=${view}` : "") }));
@@ -58,6 +58,21 @@ describe("Qa", () => {
     expect(screen.getByRole("tab", { name: "Defects by release" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByText("defects-view"));
     expect(screen.getByText("ticket-list")).toBeInTheDocument();
+  });
+
+  it("release_views_state_their_scope", () => {
+    render(<Qa />);
+    expect(screen.getByText(/Jira project MD, every release from 2026-01-01 to 2026-12-17\. The team and window pickers above do not apply here\./)).toBeInTheDocument();
+  });
+
+  it("selected_tab_controls_its_panel", () => {
+    view = "escape";
+    render(<Qa />);
+    const tab = screen.getByRole("tab", { name: "Escape rate" });
+    const panel = screen.getByRole("tabpanel");
+    expect(tab).toHaveAttribute("aria-controls", panel.id);
+    expect(panel).toHaveAttribute("aria-labelledby", tab.id);
+    expect(panel).toContainElement(screen.getByText("escape-view"));
   });
 
   it("view_param_selects_escape_tab", () => {

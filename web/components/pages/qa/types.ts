@@ -65,8 +65,16 @@ export type Kpis = {
   c3: number;
   c3_keys: string[];
   c3_share: number | null;
-  top_release: Top | null;
-  top_major: Top | null;
+  top: Top | null;
+};
+
+/** KPIs and tallies over the defects one grouping places: every release (top level) or majors only. */
+export type GroupingView = {
+  kpis: Kpis;
+  by_origin: Tally[];
+  other_origins: string[];
+  by_status: Tally[];
+  before_first_window: string[];
 };
 
 export type Tally = { name: string; count: number; keys: string[] };
@@ -95,6 +103,7 @@ export type CaughtRow = {
 
 export type ReleasesData = {
   project: string;
+  year_start: string;
   today: string;
   as_of: string | null;
   browse_url: string;
@@ -107,6 +116,7 @@ export type ReleasesData = {
   by_origin: Tally[];
   other_origins: string[];
   by_status: Tally[];
+  major_view: GroupingView;
   defects: DefectRow[];
   caught: CaughtRow[];
   before_first_window: string[];

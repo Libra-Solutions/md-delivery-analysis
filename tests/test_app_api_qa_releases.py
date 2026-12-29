@@ -13,8 +13,8 @@ from delivery_analysis.settings import Settings
 from delivery_analysis.store import app_users, db
 
 CLOCK = lambda: datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc)  # noqa: E731
-KEYS = {"project", "today", "as_of", "browse_url", "releases", "majors", "totals", "defects", "caught",
-        "before_first_window"}
+KEYS = {"project", "today", "as_of", "browse_url", "releases", "families", "majors", "totals", "kpis", "by_origin",
+        "by_status", "major_view", "defects", "caught", "before_first_window"}
 PW = "correct horse battery"
 ADMIN = "admin@corp.example"
 ENV = {"BOOTSTRAP_ADMIN_EMAIL": ADMIN, "BOOTSTRAP_ADMIN_PASSWORD": PW, "INTERNAL_API_TOKEN": "tok-for-test"}
@@ -88,3 +88,14 @@ def test_viewer_qa_gets_200(auth_app):
 def test_anonymous_refused(auth_app):
     c = TestClient(auth_app, base_url="http://127.0.0.1")
     assert c.get("/api/qa/releases").status_code in (401, 403)
+
+
+def test_unreadable_rules_file_is_a_clear_error(tmp_path, monkeypatch):
+    from delivery_analysis.app import api
+
+    def broken():
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(api, "load_rules", broken)
+    r = _client(tmp_path).get("/api/qa/releases")
+    assert r.status_code == 500 and "rules file" in r.json()["detail"]

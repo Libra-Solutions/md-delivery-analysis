@@ -546,7 +546,10 @@ def build_router(ctx: AppContext) -> APIRouter:
 
     @router.get("/qa/releases")
     def qa_releases() -> Dict[str, Any]:
-        rules = load_rules()
+        try:
+            rules = load_rules()
+        except (OSError, ValueError) as exc:
+            raise HTTPException(500, "The defect release rules file can't be read: " + type(exc).__name__) from exc
         with _db(ctx) as conn:
             return defect_releases(conn, ctx.today(), ctx.settings.report_tz, rules)
 

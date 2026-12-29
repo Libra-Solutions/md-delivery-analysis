@@ -209,9 +209,40 @@ def test_kpis_origin_groups_and_status_from_server(tmp_path):
     k = out["kpis"]
     assert (k["total"], k["sp"], k["movedocs"], k["c3"]) == (4, 3, 1, 1)
     assert k["total_keys"] == ["MD-2", "MD-3", "MD-4", "MD-5"] and k["movedocs_share"] == 0.25
-    assert k["top_release"]["defects"] == 2
+    assert k["top"]["defects"] == 2
     assert [(o["name"], o["count"]) for o in out["by_origin"]] == [("MoveDocs", 1), ("C3", 1), ("Other", 1), ("Not set", 1)]
     assert out["other_origins"] == ["Vendor X"]
     assert out["by_status"][0] == {"name": "Done", "count": 3, "keys": ["MD-2", "MD-4", "MD-5"]}
     by = {r["name"]: r for r in out["releases"]}
     assert by["3.30.0"]["by_origin"]["MoveDocs"] == 1 and by["3.31.0"]["by_origin"]["Other"] == 1
+
+
+def test_major_view_counts_major_windows_and_lists_earlier_defects(tmp_path):
+    versions = [ver(1, "3.29.7", "2026-01-05"), ver(2, "3.30.0", "2026-02-01"), ver(3, "3.31.0", "2026-03-01")]
+    conn = conn_with(tmp_path, versions)
+    defect(conn, 1, "2026-01-10T12:00:00Z", origin="C3")  # 3.29.7's window, before the first major
+    defect(conn, 2, "2026-02-10T12:00:00Z", origin="MoveDocs", sp=2)
+    defect(conn, 3, "2026-03-10T12:00:00Z", origin="MoveDocs", sp=1)
+    out = run(conn)
+    assert out["kpis"]["total"] == 3 and out["before_first_window"] == []
+    mv = out["major_view"]
+    assert mv["kpis"]["total"] == 2 and mv["kpis"]["total_keys"] == ["MD-2", "MD-3"] and mv["kpis"]["sp"] == 3
+    assert mv["kpis"]["movedocs_share"] == 1.0 and mv["before_first_window"] == ["MD-1"]
+    assert [(o["name"], o["count"]) for o in mv["by_origin"]] == [("MoveDocs", 2)]
+    assert mv["kpis"]["top"]["name"] in ("3.30.0", "3.31.0")
+    assert sum(m["defects"] for m in out["majors"]) == mv["kpis"]["total"]
+
+
+def test_archived_version_is_no_release(tmp_path):
+    archived = dict(ver(2, "3.31.0", "2026-03-01"), archived=True)
+    conn = conn_with(tmp_path, [ver(1, "3.30.0", "2026-02-01"), archived])
+    assert [r["name"] for r in run(conn)["releases"]] == ["3.30.0"]
+
+
+def test_caught_ignores_disregard_in_any_case(tmp_path):
+    conn = conn_with(tmp_path, VERSIONS)
+    t = ticket(conn, 10, "Story", "2026-02-02T00:00:00Z", summary="3.30 regression")
+    bug = ticket(conn, 11, "Bug", "2026-02-03T00:00:00Z")
+    conn.execute("UPDATE work_item SET status = 'Disregard' WHERE source_id = ?", (bug,))
+    link(conn, t, bug, "Block")
+    assert run(conn)["majors"][0]["caught"] == 0

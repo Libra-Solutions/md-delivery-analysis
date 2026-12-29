@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } f
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { StackedBarChart } from "@/components/charts/Charts";
-import type { Drill, ReleasesData, WindowSummary } from "./types";
+import type { Drill, GroupingView, ReleasesData, WindowSummary } from "./types";
 
 type Mode = "every" | "major";
 type Group = { name: string; keys: string[]; sp: number; current: boolean; by_origin: Record<string, number> };
@@ -68,8 +68,12 @@ function Tbl({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
 export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDrill: (d: Drill) => void }) {
   const [mode, setMode] = useState<Mode>("every");
   const familyNames = useMemo(() => data.families.map((f) => f.major), [data.families]);
-  const [open, setOpen] = useState<string[]>(familyNames);
-  const k = data.kpis;
+  // Track the collapsed families, so a family that appears after a refetch starts open like the rest.
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const open = familyNames.filter((f) => !collapsed.includes(f));
+  const setOpen = (next: string[]) => setCollapsed(familyNames.filter((f) => !next.includes(f)));
+  const view: GroupingView = mode === "major" ? data.major_view : data;
+  const k = view.kpis;
 
   const count = (text: string, title: string, keys: string[]): ReactNode =>
     keys.length ? (
@@ -93,7 +97,7 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
   const majorGroups: Group[] = data.majors.map((m) => toGroup(m.major, m));
   const chartGroups = mode === "major" ? majorGroups : everyGroups;
   const label = (g: Group) => g.name + (g.current ? " (current)" : "");
-  const origins = data.by_origin.map((o) => o.name);
+  const origins = view.by_origin.map((o) => o.name);
   const series = origins.map((origin) => ({ label: origin, values: chartGroups.map((g) => g.by_origin[origin] ?? 0) }));
 
   const byRelease = new Map(everyGroups.map((g) => [g.name, g]));
@@ -103,8 +107,8 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
     patches: f.releases.map((n) => byRelease.get(n)).filter((g): g is Group => Boolean(g)),
   }));
   const allOpen = open.length === familyNames.length;
-  const top = mode === "major" ? k.top_major : k.top_release;
-  const note = data.before_first_window.length;
+  const top = k.top;
+  const note = view.before_first_window.length;
 
   return (
 
@@ -128,8 +132,8 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
         <StackedBarChart categories={chartGroups.map(label)} series={series} unit="defects" />
         {note > 0 && (
           <Text type="supporting">
-            {count(String(note), "Created before the first release window", data.before_first_window)} defects were
-            created before the first release window and are not counted above.
+            {count(String(note), `Created before the first ${mode === "major" ? "major " : ""}release window`, view.before_first_window)}{" "}
+            defects were created before the first {mode === "major" ? "major " : ""}release window and are not counted above.
           </Text>
         )}
       </Panel>
@@ -138,16 +142,16 @@ export function DefectsByRelease({ data, onDrill }: { data: ReleasesData; onDril
         <Panel title="By origin">
           <Tbl
             headers={["Origin", "Defects"]}
-            rows={data.by_origin.map((o) => [o.name, count(String(o.count), "Origin · " + o.name, o.keys)])}
+            rows={view.by_origin.map((o) => [o.name, count(String(o.count), "Origin · " + o.name, o.keys)])}
           />
-          {data.other_origins.length > 0 && (
-            <Text type="supporting">Other groups these Jira origins: {data.other_origins.join(", ")}.</Text>
+          {view.other_origins.length > 0 && (
+            <Text type="supporting">Other groups these Jira origins: {view.other_origins.join(", ")}.</Text>
           )}
         </Panel>
         <Panel title="By status">
           <Tbl
             headers={["Status", "Defects"]}
-            rows={data.by_status.map((t) => [t.name, count(String(t.count), "Status · " + t.name, t.keys)])}
+            rows={view.by_status.map((t) => [t.name, count(String(t.count), "Status · " + t.name, t.keys)])}
           />
         </Panel>
       </HStack>

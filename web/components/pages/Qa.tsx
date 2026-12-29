@@ -178,6 +178,10 @@ export function Qa() {
   else
     body = (
       <VStack gap={3}>
+        <Text type="supporting">
+          {`Jira project ${data.project}, every release from ${data.year_start} to ${data.today}. ` +
+            "The team and window pickers above do not apply here."}
+        </Text>
         {view === "escape" ? <EscapeRate data={data} onDrill={setDrill} /> : <DefectsByRelease data={data} onDrill={setDrill} />}
         {drill && <TicketList drill={drill} data={data} onClose={() => setDrill(null)} />}
       </VStack>
@@ -188,10 +192,12 @@ export function Qa() {
       <Heading level={2}>QA</Heading>
       <TabList role="tablist" value={view} onChange={select} aria-label="QA views">
         {VIEWS.map((v) => (
-          <Tab key={v.value} value={v.value} label={v.label} />
+          <Tab key={v.value} value={v.value} label={v.label} id={`qa-tab-${v.value}`} panelId={`qa-panel-${v.value}`} />
         ))}
       </TabList>
-      {body}
+      <VStack role="tabpanel" id={`qa-panel-${view}`} aria-labelledby={`qa-tab-${view}`}>
+        {body}
+      </VStack>
     </VStack>
   );
 }
